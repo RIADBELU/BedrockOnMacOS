@@ -934,14 +934,16 @@ final class LauncherModel: ObservableObject {
                 let data = handle.availableData
                 guard !data.isEmpty else { handle.readabilityHandler = nil; return }
                 guard activityOutput.append(data) else { return }
+                let owner = self
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(100))
-                    self?.appendLog(activityOutput.take())
+                    owner?.appendLog(activityOutput.take())
                 }
             }
             task.terminationHandler = { [weak self] completed in
+                let owner = self
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self = owner else { return }
                     self.process = nil
                     self.busy = false
                     self.discordLaunching = false

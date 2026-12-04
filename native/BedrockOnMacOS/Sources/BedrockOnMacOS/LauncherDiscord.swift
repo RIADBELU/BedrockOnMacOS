@@ -55,11 +55,13 @@ final class DiscordPresence: ObservableObject {
                 outgoing.fileHandleForReading.readabilityHandler = { [weak self] handle in
                     let data = handle.availableData
                     if data.isEmpty { handle.readabilityHandler = nil; return }
-                    Task { @MainActor in self?.receive(data) }
+                    let owner = self
+                    Task { @MainActor in owner?.receive(data) }
                 }
                 task.terminationHandler = { [weak self] completed in
+                    let owner = self
                     Task { @MainActor in
-                        guard let self, self.worker === completed else { return }
+                        guard let self = owner, self.worker === completed else { return }
                         self.stop()
                         self.retryAfter = Date().addingTimeInterval(30)
                         self.status = "Discord unavailable; retrying automatically"

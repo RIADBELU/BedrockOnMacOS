@@ -48,6 +48,9 @@ def engine_root(engine):
         from launcher_metalsharp import installed_root
         return installed_root()
     if canonical_engine(engine) == ENGINE:
+        import launcher_intel
+        if launcher_intel.active():
+            return launcher_intel.wine().parent.parent  # Intel Wine + DXVK replaces the Rosetta engine
         return RUNTIME_ROOT / 'wine' if PACKAGED else RUNTIME_ROOT / 'engines' / ENGINE_VERSION
     return RUNTIME_ROOT / 'containers/wine_installations' / ENGINE_IDS[engine]
 

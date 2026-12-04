@@ -3,7 +3,7 @@ import SwiftUI
 enum LauncherPage: String, CaseIterable, Identifiable {
     case play = "Play", builds = "Builds", mods = "Add-ons", profiles = "Profiles", accounts = "Accounts", worlds = "Worlds", settings = "Settings", activity = "Activity"
     var id: String { rawValue }
-    var symbol: String { switch self { case .play: "gamecontroller"; case .builds: "doc.text"; case .mods: "shippingbox"; case .profiles: "square.stack.3d.up"; case .accounts: "person.2"; case .worlds: "globe.americas"; case .settings: "gearshape"; case .activity: "terminal" } }
+    var symbol: String { switch self { case .play: return "gamecontroller"; case .builds: return "doc.text"; case .mods: return "shippingbox"; case .profiles: return "square.stack.3d.up"; case .accounts: return "person.2"; case .worlds: return "globe.americas"; case .settings: return "gearshape"; case .activity: return "terminal" } }
 }
 
 private struct LauncherNavigationKey: FocusedValueKey {

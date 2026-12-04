@@ -18,13 +18,13 @@ struct OnboardingStatus: Decodable {
 enum OnboardingStep: Int, CaseIterable {
     case signIn, compatibility, ready
     var title: String {
-        switch self { case .signIn: "Microsoft sign-in"; case .compatibility: "Your Mac"; case .ready: "Ready to go" }
+        switch self { case .signIn: return "Microsoft sign-in"; case .compatibility: return "Your Mac"; case .ready: return "Ready to go" }
     }
     var subtitle: String {
         switch self {
-        case .signIn: "Connect the account that owns Minecraft."
-        case .compatibility: "Make sure everything can run smoothly."
-        case .ready: "Your next adventure starts here."
+        case .signIn: return "Connect the account that owns Minecraft."
+        case .compatibility: return "Make sure everything can run smoothly."
+        case .ready: return "Your next adventure starts here."
         }
     }
 }
@@ -161,9 +161,9 @@ struct LauncherOnboardingView: View {
 
     private func completed(_ step: OnboardingStep) -> Bool {
         switch step {
-        case .signIn: signedIn
-        case .compatibility: setup.snapshot?.rosetta.ready == true
-        case .ready: false
+        case .signIn: return setup.snapshot?.signedIn == true
+        case .compatibility: return setup.snapshot?.rosetta.ready == true
+        case .ready: return false
         }
     }
 

@@ -27,17 +27,13 @@ enum WallpaperSnapshot {
             // Space's wallpaper explicitly; never select an off-Space window.
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard !Task.isCancelled,
-                  let display = content.displays.first(where: { $0.displayID == displayID }) else { return nil }
-            let wallpapers = content.windows.filter {
-                $0.isOnScreen && isWallpaper(bundleID: $0.owningApplication?.bundleIdentifier, layer: $0.windowLayer,
-                                             frame: $0.frame, displayFrame: display.frame)
-            }
-            guard !wallpapers.isEmpty else { return nil }
-            // Composite every wallpaper layer on this display, exactly as the
-            // desktop shows it: a live renderer drawn over (or blended with)
-            // the system wallpaper. Windows that span several displays are
-            // cropped to this one by the display filter.
-            let filter = SCContentFilter(display: display, including: wallpapers)
+                  let display = content.displays.first(where: { $0.displayID == displayID }),
+                  let wallpaper = content.windows.first(where: {
+                      $0.isOnScreen && isWallpaper(bundleID: $0.owningApplication?.bundleIdentifier, layer: $0.windowLayer,
+                                  frame: $0.frame, displayFrame: display.frame)
+                  }) else { return nil }
+            #if compiler(>=5.9)
+            let filter = SCContentFilter(desktopIndependentWindow: wallpaper)
             let config = SCStreamConfiguration()
             // The surface is heavily blurred, so a small frame is plenty and
             // keeps frequent live refreshes cheap.
@@ -48,6 +44,11 @@ enum WallpaperSnapshot {
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             guard !Task.isCancelled else { return nil }
             return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            #else
+            // Swift 5.8 builds (macOS 13 SDK) have no SCScreenshotManager: use the neutral surface.
+            _ = wallpaper
+            return nil
+            #endif
         } catch {
             if ProcessInfo.processInfo.environment["BOM_WALLPAPER_DIAGNOSTICS"] == "1" {
                 NSLog("Wallpaper snapshot failed: %@", String(describing: error))

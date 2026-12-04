@@ -114,8 +114,9 @@ struct RuntimeSettingsView: View {
                     rendererButton("Mullion", identifier: "dxmt")
                 }
             }
-            if !model.intelBuild { LauncherNote(graphicsNote) }
-            if !model.intelBuild && !fex && !model.gptk3Installed { GPTKCompatibilityView() }
+            LauncherNote(graphicsNote)
+            if !fex && !model.gptk3Installed { GPTKCompatibilityView() }
+            Group { // Swift 5.8: at most 10 views per builder
             LauncherDivider()
             if !model.intelBuild {
                 LauncherDetails(title: rendererName + " settings") {
@@ -176,6 +177,7 @@ struct RuntimeSettingsView: View {
             .disabled(!model.canOperate)
             .help(vkd3d ? vkd3dDLSSReason : "Enable experimental DLSS via MetalFX for Mullion on the next launch.")
         LauncherNote("Enabling DLSS turns spatial upscaling Off. Choosing a spatial factor turns DLSS off. Spatial upscaling works without game-side DLSS support.")
+        Group { // Swift 5.8: at most 10 views per builder
         LauncherDivider()
         dlssQualityPicker(selection: Binding(get: { model.fexDLSSQuality }, set: { model.setDLSSQuality($0, lane: "fex") }),
                           enabled: model.fexDLSS)
@@ -185,6 +187,7 @@ struct RuntimeSettingsView: View {
         sharpeningPicker(selection: Binding(get: { model.fexMetalFXSharpness }, set: { model.setMetalFXSharpness($0, lane: "fex") }),
                          enabled: model.fexMetalFXScale != "off")
         LauncherDivider()
+        }
     }
 
     /* Windows 10 Edition builds: only the renderer lane's MetalFX spatial upscaling and sharpening (the HUD follows),
@@ -234,6 +237,7 @@ struct RuntimeSettingsView: View {
             .disabled(!model.canOperate)
             .help("Enable experimental DLSS via MetalFX for Mullion on the next launch.")
         LauncherNote("Enabling DLSS turns spatial upscaling Off. Choosing a spatial factor turns DLSS off. Spatial upscaling works without game-side DLSS support.")
+        Group { // Swift 5.8: at most 10 views per builder
         LauncherDivider()
         dlssQualityPicker(selection: Binding(get: { model.mullionDLSSQuality }, set: { model.setDLSSQuality($0, lane: "mullion") }),
                           enabled: model.mullionDLSS)
@@ -243,6 +247,7 @@ struct RuntimeSettingsView: View {
         sharpeningPicker(selection: Binding(get: { model.mullionMetalFXSharpness }, set: { model.setMetalFXSharpness($0, lane: "mullion") }),
                          enabled: model.mullionMetalFXScale != "off")
         LauncherDivider()
+        }
     }
 
     @ViewBuilder private var gptkSettings: some View {

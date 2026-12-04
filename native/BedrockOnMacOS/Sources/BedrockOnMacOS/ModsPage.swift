@@ -17,11 +17,11 @@ struct InstalledPack: Codable, Identifiable {
     var isLinked: Bool { linked == true }
     var kindLabel: String {
         switch kind {
-        case "behavior_packs", "development_behavior_packs": "Behavior pack"
-        case "resource_packs", "development_resource_packs": "Resource pack"
-        case "skin_packs": "Skin pack"
-        case "world_templates": "World template"
-        default: "Pack"
+        case "behavior_packs", "development_behavior_packs": return "Behavior pack"
+        case "resource_packs", "development_resource_packs": return "Resource pack"
+        case "skin_packs": return "Skin pack"
+        case "world_templates": return "World template"
+        default: return "Pack"
         }
     }
 }

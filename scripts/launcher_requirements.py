@@ -12,6 +12,9 @@ ROSETTA_MESSAGE = ('Rosetta 2 is required to run Minecraft on this Apple-silicon
 def require_game_macos(backend='d3dmetal'):
     if platform.system() != 'Darwin':
         return
+    import launcher_intel
+    if launcher_intel.active():
+        return  # Intel Wine + DXVK has no GPTK/Mullion macOS minimum
     if backend in ('fex-vkd3d', 'fex-mullion'):
         import launcher_metalsharp
         launcher_metalsharp.require_supported()

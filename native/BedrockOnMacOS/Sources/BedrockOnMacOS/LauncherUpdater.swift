@@ -37,7 +37,7 @@ final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver {
         observation = updater.publisher(for: \.canCheckForUpdates).assign(to: \.canCheck, on: self)
     }
 
-    var isPresented: Bool { if case .idle = stage { false } else { true } }
+    var isPresented: Bool { if case .idle = stage { return false } else { return true } }
 
     /// Set once Sparkle starts installing, so the quit it sends is allowed through.
     @Published private(set) var isInstalling = false

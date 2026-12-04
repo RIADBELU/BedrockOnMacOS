@@ -103,41 +103,41 @@ struct UpdateSheet: View {
     private var actions: [Action] {
         switch updater.stage {
         case let .found(_, _, reply):
-            [Action(title: "REMIND ME LATER") { reply(.dismiss) },
+            return [Action(title: "REMIND ME LATER") { reply(.dismiss) },
              Action(title: "INSTALL UPDATE", primary: true) { reply(.install) }]
         case let .checking(cancel):
-            [Action(title: "CANCEL", perform: cancel)]
+            return [Action(title: "CANCEL", perform: cancel)]
         case let .downloading(_, _, cancel):
-            [Action(title: "CANCEL", perform: cancel)]
+            return [Action(title: "CANCEL", perform: cancel)]
         case let .readyToInstall(reply):
-            [Action(title: "LATER") { reply(.dismiss) },
+            return [Action(title: "LATER") { reply(.dismiss) },
              Action(title: "RELAUNCH NOW", primary: true) { updater.installAndRelaunch(reply: reply) }]
         case let .message(_, _, acknowledge):
-            [Action(title: "OK", primary: true, perform: acknowledge)]
+            return [Action(title: "OK", primary: true, perform: acknowledge)]
         case .extracting, .idle:
-            []
+            return [Action]()
         }
     }
 
     private var title: String {
         switch updater.stage {
-        case .checking: "Looking for a newer version…"
-        case let .found(item, _, _): "Blockintosh " + item.displayVersionString + " is available"
-        case .downloading: "Downloading the update"
-        case .extracting: "Unpacking the update"
-        case .readyToInstall: "The update is ready"
-        case let .message(title, _, _): title
-        case .idle: ""
+        case .checking: return "Looking for a newer version…"
+        case let .found(item, _, _): return "Blockintosh " + item.displayVersionString + " is available"
+        case .downloading: return "Downloading the update"
+        case .extracting: return "Unpacking the update"
+        case .readyToInstall: return "The update is ready"
+        case let .message(title, _, _): return title
+        case .idle: return ""
         }
     }
 
     private var subtitle: String? {
         switch updater.stage {
         case let .found(item, _, _):
-            "Build " + item.versionString + ". You have " + LauncherRelease.version + " build " + LauncherRelease.build + "."
-        case .readyToInstall: "Blockintosh quits and relaunches to finish."
-        case let .message(_, detail, _): detail
-        case .checking, .downloading, .extracting, .idle: nil
+            return "Build " + item.versionString + ". You have " + LauncherRelease.version + " build " + LauncherRelease.build + "."
+        case .readyToInstall: return "Blockintosh quits and relaunches to finish."
+        case let .message(_, detail, _): return detail
+        case .checking, .downloading, .extracting, .idle: return String?.none
         }
     }
 }

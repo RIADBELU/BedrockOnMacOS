@@ -60,6 +60,7 @@ import launcher_onboarding as onboarding
 import launcher_diagnostics as diagnostics
 import launcher_auth
 from launcher_requirements import require_game_macos, require_rosetta
+import launcher_intel
 from launcher_process import run_streamed
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -252,9 +253,11 @@ def download_build(edition, version, env, *, side_by_side=False):
 
 def game_command(game, prefix, engine, backend, debug_channels=diagnostics.DEFAULT_DEBUG_CHANNELS):
     backend = effective_backend(engine, backend)
+    runtime = (launcher_intel.launch_arguments() if launcher_intel.active()
+               else ['--engine', engine, '--graphics', backend])
     return [sys.executable, '-u', str(ROOT / 'scripts/launch-experiment.py'),
             '--game-dir', str(Path(game).resolve()), '--prefix', str(prefix),
-            '--engine', engine, '--graphics', backend, '--winrt', '--native-gameinput',
+            *runtime, '--winrt', '--native-gameinput',
             '--debug-channels=' + debug_channels + ',+bomruntime', '--install-gameinput']
 
 
@@ -291,6 +294,8 @@ def effective_backend(engine, backend, profile=None):
 
 
 def require_runtime(engine, backend):
+    if launcher_intel.active():
+        return
     require_game_macos(effective_backend(engine, backend))
     if engine == metalsharp.ENGINE:
         metalsharp.require_supported()
@@ -1214,11 +1219,12 @@ def main():
                         command.append('--metalfx')
                     if getattr(args, 'metalfx_nvidia', False):
                         command.append('--metalfx-nvidia')
-                    elif (args.command == 'play' and not getattr(args, 'metalfx', False) and
+                    elif (args.command == 'play' and not launcher_intel.active() and not getattr(args, 'metalfx', False) and
                           selected_backend in gptk_metalfx.BACKENDS and gptk_metalfx.enabled(args.profile)):
                         # The profile's DLSS via MetalFX for GPTK: Apple's bridge with an NVIDIA identity
                         command.append('--gptk-dlss')
-                    if args.command == 'play' and selected_backend in gptk_metalfx.RAY_TRACING:
+                    if (args.command == 'play' and not launcher_intel.active() and
+                            selected_backend in gptk_metalfx.RAY_TRACING):
                         command += ['--gptk-dxr', 'on' if gptk_metalfx.ray_tracing(args.profile, selected_backend) else 'off']
                     if args.command == 'repair':
                         print('Minecraft data backup:', lifecycle.repair_backup(args.profile, prefix_override=args.prefix, engine=engine), flush=True)
@@ -1254,7 +1260,8 @@ def main():
                                 raise RuntimeError('Runtime preparation did not create the selected profile. See Activity for details.')
                         if args.editor:
                             command.append('--editor')
-                        if not args.no_game_mode and engine in (ENGINE, metalsharp.ENGINE):
+                        # Intel Wine has no native game host (Game Mode app); run the game directly.
+                        if not args.no_game_mode and not launcher_intel.active() and engine in (ENGINE, metalsharp.ENGINE):
                             command.append('--game-mode')
                         achievements_opted_in = (
                             accounts.resolve(args.profile) is not None

@@ -59,20 +59,20 @@ with an unvalidated candidate.
   one vault commit after online preparation, duplicate-account rebinding, and
   recovery of unfinished transactions using credential-free journal files.
   No fallback to the old Xodus auth or Xbox device codes.
-- Existing launcher account, onboarding, acquisition, installation verification,
-  and game-launch paths select the broker when unified mode is enabled.
-  Xbox renewal continues through the existing native game integration; rotated
-  host refresh material is written to the combined vault.
+- Both sign-in modes use the broker and Xodus-derived engine. Unified mode is
+  the default and links Store + Xbox in one flow; the persisted onboarding and
+  Settings choice selects separate Store and Xbox flows instead. Xbox renewal
+  continues through the existing native game integration; rotated host refresh
+  material is written to the broker vault.
 - `scripts/build-unified-auth.py`: source staging from the pinned Git archive,
   digest checks on existing patches, fork overlay, vault signing and engine build.
-- `scripts/package-unified-auth.py`: a separate test app with the current pinned
-  runtime, the new binaries, current backend scripts and corresponding engine
-  source. It removes the old CLI from that candidate. Packaged metadata forces
-  unified mode even if the environment flag is absent.
-- `scripts/build-unified-auth-launcher.py` and conditional Swift UI: the test
-  app describes one Microsoft sign-in, uses a combined refresh/removal action,
-  and removes the redundant Store-only account button. The launcher is freshly
-  compiled from current Swift sources; normal mode retains its separate flow.
+- `scripts/build-native-app.py --test-base-app`: a separate full-size test app
+  with the current integrated runtime, broker binaries and corresponding
+  engine source. It removes the old CLI from that candidate. Packaged metadata
+  enables the engine and keeps the candidate's data isolated.
+- Conditional Swift UI: onboarding and Settings offer unified versus separate
+  Store/Xbox sign-in, with unified mode as the default. The launcher is freshly
+  compiled from current Swift sources.
 - Source opt-in: `BOM_UNIFIED_AUTH=1`. Both this flag and a packaged unified app
   default to `~/Library/Application Support/Blockintosh-UnifiedAuth-Test`.
   `BOM_DATA_DIR` remains an explicit override. Normal builds retain their old
@@ -137,10 +137,10 @@ Do not weaken its designated requirement to make ad hoc binaries share access.
 
 ## Deliverable
 
-`artifacts/Blockintosh Unified Auth.app`, based on the current b82 runtime.
-User instructions are in `docs/unified-auth.md`. The app is an experimental
-local build with a separate bundle ID, disabled updates and separate default
-data. Open its setup sign-in or **Accounts → Add Account**.
+`artifacts/Blockintosh Unified Sign-in Test.app`, based on the current 6.0
+runtime. User instructions are in `docs/unified-auth.md`. The app is a local
+build with a separate bundle ID, disabled updates and separate default data.
+Open setup sign-in or **Accounts → Add Microsoft Account**.
 
 ## Remaining validation / limitations
 

@@ -89,13 +89,13 @@ static int inject(DWORD pid, ULONG_PTR loader, const wchar_t *dll)
                           PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, pid);
     if (!process)
     {
-        wprintf(L"fail %ls: could not open Minecraft (error %u)\n", dll, (unsigned int)GetLastError());
+        wprintf(L"fail %ls: could not open Minecraft (error %lu)\n", dll, GetLastError());
         return 0;
     }
     remote = VirtualAllocEx(process, NULL, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote || !WriteProcessMemory(process, remote, dll, bytes, &written) || written != bytes)
     {
-        wprintf(L"fail %ls: could not pass the DLL path to Minecraft (error %u)\n", dll, (unsigned int)GetLastError());
+        wprintf(L"fail %ls: could not pass the DLL path to Minecraft (error %lu)\n", dll, GetLastError());
         if (remote) VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         CloseHandle(process);
         return 0;
@@ -103,7 +103,7 @@ static int inject(DWORD pid, ULONG_PTR loader, const wchar_t *dll)
     thread = CreateRemoteThread(process, NULL, 0, (LPTHREAD_START_ROUTINE)loader, remote, 0, NULL);
     if (!thread)
     {
-        wprintf(L"fail %ls: could not start the loader thread (error %u)\n", dll, (unsigned int)GetLastError());
+        wprintf(L"fail %ls: could not start the loader thread (error %lu)\n", dll, GetLastError());
         VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         CloseHandle(process);
         return 0;

@@ -25,6 +25,11 @@ class StaticOpenSSLTests(unittest.TestCase):
                 openssl.build(archive)
             run.assert_not_called()
 
+    def test_x86_64_static_library_has_a_separate_output_directory(self):
+        with patch.object(openssl, 'OUTPUT', Path('/tmp/blockintosh-openssl-test')):
+            self.assertEqual(openssl.prefix('x86_64'),
+                             Path('/tmp/blockintosh-openssl-test') / openssl.pin()['version'] / 'x86_64')
+
 
 if __name__ == '__main__':
     unittest.main()

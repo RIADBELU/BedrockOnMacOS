@@ -1,6 +1,8 @@
 """Install Xbox signing dependencies into a project-local virtual environment."""
+import argparse
 import hashlib
 import json
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -165,12 +167,45 @@ def built_from(interpreter):
     return any(line.strip() == 'home = ' + home for line in config.read_text().splitlines())
 
 
-interpreter = pinned_interpreter()
+def target_command(architecture, executable, *arguments):
+    prefix = ['/usr/bin/arch', '-' + architecture] if architecture == 'x86_64' else []
+    return [*prefix, str(executable), *map(str, arguments)]
+
+
+def local_interpreter(architecture):
+    candidates = [root / 'artifacts/launcher-python/bin/python3']
+    for location in ('/Library/Frameworks/Python.framework/Versions',
+                     '/usr/local/Frameworks/Python.framework/Versions'):
+        candidates.extend(sorted(Path(location).glob('*/bin/python3'), reverse=True))
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        result = subprocess.run(target_command(architecture, candidate, '-c',
+                                               'import platform; print(platform.machine())'),
+                                capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.strip().lower() == architecture:
+            return candidate
+    raise SystemExit('Install a Python.framework with an ' + architecture +
+                     ' slice, or use artifacts/launcher-python/bin/python3 as the base interpreter.')
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--architecture', choices=('arm64', 'x86_64'),
+                    default='arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64')
+parser.add_argument('--index-url', help='Python package index for the pinned binary wheels')
+args = parser.parse_args()
+architecture = args.architecture
+index_url = args.index_url
+folder = root / ('artifacts/launcher-python' if architecture == 'arm64' else 'artifacts/launcher-python-x86_64')
+interpreter = pinned_interpreter() if architecture == 'arm64' else local_interpreter(architecture)
 if not built_from(interpreter):
     # The venv records its base interpreter, so one built from the machine's own
     # Python has to be replaced rather than reused.
     shutil.rmtree(folder, ignore_errors=True)
-    subprocess.run([str(interpreter), '-m', 'venv', '--copies', str(folder)], check=True)
-subprocess.run([str(folder / 'bin/python3'), '-m', 'pip', 'install', '--only-binary=:all:',
-                '-r', str(root / 'scripts/requirements-auth.txt')], check=True)
+    subprocess.run(target_command(architecture, interpreter, '-m', 'venv', '--copies', folder), check=True)
+pip_command = target_command(architecture, folder / 'bin/python3', '-m', 'pip', 'install', '--only-binary=:all:')
+if index_url:
+    pip_command.extend(('--index-url', index_url))
+pip_command.extend(('-r', root / 'scripts/requirements-auth.txt'))
+subprocess.run(pip_command, check=True)
 print('Xbox signing environment ready:', folder)

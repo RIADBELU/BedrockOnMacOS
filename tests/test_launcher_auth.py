@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import launcher_auth as auth
 import launcher_accounts as accounts
 import launcher_xbox as xbox
+import xbox_preauth as preauth
 
 STORE = {key: '{}' for key in auth.STORE_KEYS}
 VALUE = {'version': 1, 'store': STORE, 'xboxRefresh': 'synthetic-refresh', 'xuid': '123'}
@@ -91,6 +92,75 @@ class TransportTests(unittest.TestCase):
         for raw in (b'{}', b'{"xuid":null}', b'{"xuid":"abc"}', b'not json'):
             with self.subTest(raw=raw), patch.object(auth, 'run_engine', return_value=(STORE, raw)):
                 with self.assertRaises(RuntimeError): auth.store_identity(STORE)
+
+
+class IndependentCredentialTests(unittest.TestCase):
+    def test_store_sign_in_uses_no_xbox_handoff(self):
+        events = []
+        with patch.object(auth, 'capabilities'), patch.object(auth, 'device_seed', return_value={'device': '{}'}), \
+             patch.object(auth, 'run_engine', return_value=(STORE, b'')) as run, \
+             patch.object(auth, 'save_store') as save_store, patch.object(auth, 'save_device') as save_device:
+            auth.sign_in_store_only('profile-scope', events.append)
+        run.assert_called_once_with(['login'], {'device': '{}'}, capture=True, timeout=900)
+        save_store.assert_called_once_with('profile-scope', STORE)
+        save_device.assert_called_once_with(STORE)
+        self.assertEqual(events[-1]['type'], 'ready')
+
+    def test_partial_vaults_and_legacy_combined_vault_are_valid(self):
+        self.assertEqual(auth.checked_vault({'version': 1, 'store': STORE}, require_store=True)['store'], STORE)
+        self.assertEqual(auth.checked_vault({'version': 1, 'xboxRefresh': 'synthetic-refresh'},
+                                            require_xbox=True)['xboxRefresh'], 'synthetic-refresh')
+        self.assertEqual(auth.checked_vault(VALUE, require_store=True, require_xbox=True), VALUE)
+
+    def test_store_update_preserves_the_xbox_credential(self):
+        existing = {'version': 1, 'xboxRefresh': 'synthetic-refresh', 'xuid': '123'}
+        with patch.object(auth, 'vault', side_effect=[{'value': existing}, {}]) as vault:
+            auth.save_store('profile-scope', STORE)
+        self.assertEqual(vault.call_args_list[1].args[2],
+                         {'version': 1, 'store': STORE, 'xboxRefresh': 'synthetic-refresh', 'xuid': '123'})
+
+    def test_xbox_update_preserves_the_store_credential(self):
+        existing = {'version': 1, 'store': STORE}
+        with patch('launcher_accounts.metadata', return_value={'xuid': '123'}), \
+             patch.object(auth, 'vault', side_effect=[{'value': existing}, {}]) as vault:
+            auth.save_xbox('xbox-scope', 'synthetic-refresh', '123')
+        self.assertEqual(vault.call_args_list[1].args[2],
+                         {'version': 1, 'store': STORE, 'xboxRefresh': 'synthetic-refresh', 'xuid': '123'})
+
+
+class XboxEventTicketTests(unittest.TestCase):
+    def test_event_tickets_use_the_selected_xbox_cache_not_store_tokens(self):
+        payload = {
+            'xbl_xuid': '123',
+            'event_device_token': 'device-ticket',
+            'event_device_uhs': 'device-hash',
+            'event_device_xuid': '123',
+            'event_device_expiry': '2999-01-01T00:00:00Z',
+            'event_user_token': 'user-ticket',
+            'event_user_uhs': 'user-hash',
+            'event_user_xuid': '123',
+            'event_user_expiry': '2999-01-01T00:00:00Z',
+        }
+        with patch.object(accounts, 'metadata', return_value={'xuid': '123'}), \
+                patch.object(xbox, 'account_folder', return_value=Path('/selected-account')), \
+                patch.object(preauth, '_load_online_preauth', return_value=payload) as load, \
+                patch.object(preauth, '_account_cache_epoch', return_value='legacy'), \
+                patch.object(auth, 'windows_title_tokens', side_effect=AssertionError('Store token path used')):
+            tickets = auth.event_tickets('default')
+        load.assert_called_once_with(
+            Path('/selected-account/winegdk-preauth/device.json'))
+        self.assertEqual(tickets['device'][:2], ('device-hash', 'device-ticket'))
+        self.assertEqual(tickets['user'][:2], ('user-hash', 'user-ticket'))
+
+    def test_event_tickets_refuse_another_xbox_identity(self):
+        payload = {'xbl_xuid': '456'}
+        with patch.object(accounts, 'metadata', return_value={'xuid': '123'}), \
+                patch.object(xbox, 'account_folder', return_value=Path('/selected-account')), \
+                patch.object(preauth, '_load_online_preauth', return_value=payload), \
+                patch.object(preauth, '_account_cache_epoch', return_value='legacy'), \
+                patch.object(auth, 'windows_title_tokens', side_effect=AssertionError('Store token path used')):
+            with self.assertRaisesRegex(RuntimeError, 'selected Xbox account'):
+                auth.event_tickets('default')
 
 
 class TransactionTests(unittest.TestCase):
@@ -242,14 +312,39 @@ class TransactionTests(unittest.TestCase):
 
 
 class ModeTests(unittest.TestCase):
-    def test_unified_add_and_reauthorization_never_start_device_codes(self):
-        with patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1'}), \
-             patch.object(auth, 'add_account') as add, patch.object(xbox, 'post_form') as post:
+    def test_sign_in_mode_defaults_to_unified_and_rejects_unknown_values(self):
+        with patch.object(auth, 'PACKAGED_UNIFIED_AUTH', False), \
+                patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1'}, clear=True):
+            self.assertTrue(auth.unified_sign_in_enabled())
+        with patch.object(auth, 'PACKAGED_UNIFIED_AUTH', False), \
+                patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1', 'BOM_SIGN_IN_MODE': 'separate'}, clear=True):
+            self.assertFalse(auth.unified_sign_in_enabled())
+        with patch.object(auth, 'PACKAGED_UNIFIED_AUTH', False), \
+                patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1', 'BOM_SIGN_IN_MODE': 'invalid'}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'Invalid Microsoft sign-in mode'):
+                auth.unified_sign_in_enabled()
+
+    def test_xbox_account_creation_does_not_use_combined_store_sign_in(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        for module in (accounts, xbox):
+            scope = patch.object(module, 'DATA', root); scope.start(); self.addCleanup(scope.stop)
+        with patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1', 'BOM_SIGN_IN_MODE': 'separate'}), \
+             patch.object(xbox, 'sign_in') as sign_in, patch.object(auth, 'add_account') as combined:
             xbox.add_account(lambda _: None)
-            xbox.sign_in('default', lambda _: None)
-        self.assertEqual(add.call_count, 2)
-        self.assertEqual(add.call_args.kwargs['replace'], 'default')
-        post.assert_not_called()
+        sign_in.assert_called_once()
+        combined.assert_not_called()
+
+    def test_unified_xbox_account_creation_uses_combined_sign_in(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        for module in (accounts, xbox):
+            scope = patch.object(module, 'DATA', root); scope.start(); self.addCleanup(scope.stop)
+        with patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1', 'BOM_SIGN_IN_MODE': 'unified'}), \
+             patch.object(xbox, 'sign_in') as sign_in, patch.object(auth, 'add_account') as combined:
+            xbox.add_account(lambda _: None)
+        combined.assert_called_once()
+        sign_in.assert_not_called()
 
     def test_source_experiment_uses_separate_data_and_core(self):
         command = [sys.executable, '-B', '-c',
@@ -292,11 +387,17 @@ class ModeTests(unittest.TestCase):
         data = self.packaged_data_folder({'unifiedAuth': True, 'unifiedAuthTest': True})
         self.assertTrue(data.endswith('/Blockintosh-UnifiedAuth-Test'))
 
+    def test_shared_test_candidate_uses_existing_application_support(self):
+        data = self.packaged_data_folder({'unifiedAuth': True, 'unifiedAuthTest': False})
+        self.assertTrue(data.endswith('/BedrockOnMacOS'))
+
     def test_pre_070_accounts_show_as_needing_sign_in(self):
         legacy = '11111111-1111-4111-8111-111111111111'
         unified = '22222222-2222-4222-8222-222222222222'
+        xbox_only = '33333333-3333-4333-8333-333333333333'
         value = {'version': 1, 'accounts': [{'id': legacy, 'storeScope': legacy},
-                                            {'id': unified, 'storeScope': unified, 'authProvider': 'blockintosh-v1'}],
+                                            {'id': unified, 'storeScope': unified, 'authProvider': 'blockintosh-v1'},
+                                            {'id': xbox_only, 'storeScope': xbox_only, 'authProvider': 'blockintosh-xbox-v1'}],
                  'selected': legacy, 'profiles': {}, 'storeGlobal': legacy, 'storeProfiles': {}, 'removed': []}
         ready = {'linked': True, 'prepared': True, 'gamertag': 'Synthetic', 'xuid': '123'}
         with patch.dict(os.environ, {'BOM_UNIFIED_AUTH': '1'}), \
@@ -308,6 +409,7 @@ class ModeTests(unittest.TestCase):
         listed = {a['id']: a for a in summary['accounts']}
         self.assertEqual((listed[legacy]['needsSignIn'], listed[legacy]['linked']), (True, False))
         self.assertEqual((listed[unified]['needsSignIn'], listed[unified]['linked']), (False, True))
+        self.assertEqual((listed[xbox_only]['needsSignIn'], listed[xbox_only]['linked']), (False, True))
         self.assertEqual(listed[legacy]['gamertag'], 'Synthetic')
         self.assertFalse(summary['xbox']['linked'])
 
@@ -433,7 +535,7 @@ class WindowsTitleTests(unittest.TestCase):
             return STORE, json.dumps(dungeons).encode()
         with patch('launcher_accounts.find_account', return_value={'storeScope': 'scope'}), \
              patch.object(auth, 'vault', return_value={'value': {'store': STORE}}), \
-             patch.object(auth, 'checked_vault', side_effect=lambda value: value), \
+             patch.object(auth, 'checked_vault', side_effect=lambda value, **_kwargs: value), \
              patch.object(auth, 'run_engine', side_effect=engine):
             self.assertEqual(auth.windows_title_tokens('id', title='dungeons2')['titleId'], 0x6B9DE498)
             self.assertEqual(calls[-1], {'BLOCKINTOSH_XBOX_TITLE': '00000000497C1B94:1805509784'})
@@ -447,6 +549,30 @@ class WindowsTitleTests(unittest.TestCase):
         self.assertEqual(auth.xbox_title_for(updated['xbox_title_id']), 'dungeons2')
         # its mp slot carries Minecraft's services for WineGDK (patches/gdk/0012)
         self.assertEqual((updated['mp_rp'], updated['mp_token']), (auth.MINECRAFT_SERVICES_RP, 'synthetic-services'))
+
+    def test_windows_title_tokens_use_profile_store_scope(self):
+        calls = []
+        def vault(action, scope, value=None, **_kwargs):
+            calls.append((action, scope))
+            return {'value': VALUE}
+        with patch('launcher_accounts.find_account', return_value={'storeScope': 'xbox-store'}), \
+             patch.object(auth, 'vault', side_effect=vault), \
+             patch.object(auth, 'run_engine', return_value=(STORE, json.dumps(self.result()).encode())):
+            auth.windows_title_tokens('id', store_scope='profile-store')
+        self.assertEqual(calls, [('read', 'profile-store'), ('write', 'profile-store')])
+
+    def test_store_license_token_uses_profile_store_scope(self):
+        calls = []
+        def vault(action, scope, value=None, **_kwargs):
+            calls.append((action, scope))
+            return {'value': VALUE}
+        with patch('launcher_accounts.find_account', return_value={'storeScope': 'xbox-store'}), \
+             patch.object(auth, 'vault', side_effect=vault), \
+             patch.object(auth, 'run_engine', return_value=(STORE, b'{"protocol":1,"licenseToken":"synthetic-license"}')):
+            token = auth.license_token('id', '123456789012', ['123456789012'],
+                                       store_scope='profile-store')
+        self.assertEqual(token, 'synthetic-license')
+        self.assertEqual(calls, [('read', 'profile-store'), ('write', 'profile-store')])
 
     def test_renewal_leaves_a_non_windows_session_alone(self):
         import xbox_preauth

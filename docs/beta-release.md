@@ -21,6 +21,41 @@ on a commit not on `main`, fails before anything is built, and a version already
 is refused. Pushing to a branch or merging starts nothing. A manual run with `-f publish=true` also publishes, but
 only from `main`.
 
+## Experimental Intel source build
+
+The source build can produce a separate x86_64 app using native x86_64 Wine, DXVK/VKD3D-Proton and MoltenVK. The
+Vulkan loader, MoltenVK ICD/driver and both Direct3D renderer payloads are bundled; Settings → Runtime reports
+whether they are present. No system graphics-driver install is needed. It does not add Intel support to the signed
+release workflow yet. Windows 10 Edition, FEX, GPTK and MetalFX are unavailable in this build; ray tracing is
+disabled. Install Xcode command-line tools, Rust with the x86_64 Apple target, and a Python.framework with an
+x86_64 slice, then run:
+
+```sh
+rustup target add x86_64-apple-darwin
+python3 -B scripts/prepare-launcher-auth.py --architecture x86_64 \
+  --index-url https://pypi.org/simple
+python3 -B scripts/build-static-openssl.py --architecture x86_64
+python3 -B scripts/build-unified-auth.py --architecture x86_64 --stage-only
+python3 -B scripts/build-unified-auth.py --architecture x86_64 --build-staged --ad-hoc \
+  --cargo "$HOME/.cargo/bin/cargo"
+python3 -B scripts/build-native-app.py --architecture x86_64 \
+  --python-source artifacts/launcher-python-x86_64/bin/python3 \
+  --output "artifacts/Blockintosh Intel.app"
+```
+
+The Python preparation step uses an installed universal or Intel `Python.framework`; if none is available, install
+Python.org's universal2 build first. A physical test report for a 2019 MacBook Pro with Radeon Pro 5500M found a
+repeatable VKD3D-Proton startup crash during ETC2 texture upload and DXVK gameplay at about 3 FPS with visual
+artifacts. Successful cross-architecture builds or Rosetta checks do not establish GPU compatibility or performance
+on other Intel hardware.
+The packaged architecture, not host detection, controls this build's runtime and Settings mode. Windows 10 Edition,
+FEX, GPTK and MetalFX remain unavailable in the Intel build. Renderer availability still follows GPU capabilities:
+neither Intel Vulkan renderer is supported on Apple silicon. DXVK needs MoltenVK's unavailable geometry-shader
+feature, while VKD3D-Proton needs D3D12 feature level 12_1 and tiled resources that the Apple GPU path does not
+provide to Bedrock. Saved renderer choices cannot launch there; use the Apple-silicon build on M-series Macs.
+The pinned Python auth dependencies use cryptography 48.0.1 on x86_64 because newer cryptography releases no longer
+publish macOS Intel wheels; Apple silicon continues to use 50.0.2.
+
 What one run does, in order:
 - Refuses a version that is already released.
 - Downloads the latest published release (from the public appcast, checksum-verified): its packaged Python and

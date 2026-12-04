@@ -8,6 +8,7 @@ PACKAGED = (ROOT / 'bundle.json').is_file() or (ROOT.name == 'backend' and ROOT.
 if PACKAGED and not (ROOT / 'bundle.json').is_file():
     raise RuntimeError('The bundled runtime manifest is missing. Reinstall Blockintosh.')
 _MANIFEST = json.loads((ROOT / 'bundle.json').read_text()) if PACKAGED else {}
+BUNDLE_ARCHITECTURE = _MANIFEST.get('architecture')
 PACKAGED_UNIFIED_AUTH = _MANIFEST.get('unifiedAuth') is True
 # Production apps (0.7.0+) use unified sign-in with the player's normal data
 # folder. Only the isolated test candidate and source checkouts that opt in

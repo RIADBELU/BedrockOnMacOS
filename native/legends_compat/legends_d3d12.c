@@ -92,8 +92,8 @@ HRESULT WINAPI proxy_D3D12GetDebugInterface( REFIID iid, void **out )
     if (!target) target = (get_debug_interface)(void (*)(void))real( "D3D12GetDebugInterface" );
     hr = target ? target( iid, out ) : E_NOTIMPL;
     if (SUCCEEDED( hr )) return hr;
-    snprintf( message, sizeof(message), "Blockintosh d3d12: D3D12GetDebugInterface {%08x-%04x-%04x-...} failed, %#x\n",
-              (unsigned int)iid->Data1, (unsigned int)iid->Data2, (unsigned int)iid->Data3, (unsigned int)hr );
+    snprintf( message, sizeof(message), "Blockintosh d3d12: D3D12GetDebugInterface {%08lx-%04x-%04x-...} failed, %#lx\n",
+              iid->Data1, iid->Data2, iid->Data3, hr );
     OutputDebugStringA( message );
     for (i = 0; out && i < sizeof(dred_settings) / sizeof(*dred_settings); i++)
     {

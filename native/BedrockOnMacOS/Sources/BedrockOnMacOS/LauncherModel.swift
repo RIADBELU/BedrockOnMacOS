@@ -117,6 +117,7 @@ struct BackendStatus: Codable {
     let graphicsByEdition: [String: VideoSettings]
     let graphicsBackend: String
     let graphicsBackends: [GraphicsBackend]
+    var intelBuild: Bool? = nil
     let highDPI: Bool?
     var metal3Fallback: Bool? = nil
     var fexMetalFXScale: String? = nil
@@ -202,9 +203,9 @@ struct StoreLaunchPrompt {
     let accountName: String?
     var message: String {
         if let accountName {
-            return "Xbox account \(accountName) is selected, but Microsoft Store sign-in is still required. Sign in with the same Microsoft account and Minecraft license, then press Play again."
+            return "Xbox account \(accountName) is selected, but this profile still needs Microsoft Store access. Sign in to the Store with the account that owns Minecraft, then press Play again."
         }
-        return "Microsoft Store sign-in is still required to verify your Minecraft license, including for Offline play. Sign in with the account that owns Minecraft, then press Play again."
+        return "This profile needs Microsoft Store access to verify its Minecraft license, including for Offline play. Sign in with the account that owns Minecraft, then press Play again."
     }
 }
 
@@ -286,6 +287,13 @@ final class LauncherModel: ObservableObject {
     @Published var profileAccountChoice = "inherit"
     @Published var effectiveAccountID: String?
     @Published var store = StoreStatus(saved: false, available: false)
+    @Published var unifiedSignInEnabled: Bool {
+        didSet {
+            if oldValue != unifiedSignInEnabled {
+                UserDefaults.standard.set(unifiedSignInEnabled, forKey: "unifiedSignInEnabled.v1")
+            }
+        }
+    }
     var globalAccount: SavedXboxAccount? { accounts.first { $0.id == globalAccountID } }
     var effectiveAccountName: String { effectiveAccountID == nil ? "Offline" : (accounts.first { $0.id == effectiveAccountID }?.name ?? xbox.gamertag ?? "Microsoft account") }
     @Published var xboxSigningIn = false
@@ -340,6 +348,7 @@ final class LauncherModel: ObservableObject {
     }
     @Published private(set) var graphicsBackend = "d3dmetal"
     @Published private(set) var graphicsBackends: [GraphicsBackend] = []
+    @Published private(set) var intelBuild = LauncherModel.isIntelBuild
     /// Located Minecraft Dungeons installations, by game ID (dungeons, dungeons2; GameSlots.swift)
     @Published var dungeonsInstalls: [String: DungeonsInstall] = [:]
     /// Whether dungeons-status has answered once, so a Dungeons page doesn't offer DOWNLOAD before it knows
@@ -355,6 +364,7 @@ final class LauncherModel: ObservableObject {
     /// Play on GPTK with Arke on asks first (Arke renders incorrectly there): the pending launch is The Editor's when true
     // Storage/CLI ID of the runtime, matching launcher_paths.ENGINE. The former
     // name is still read so saved preferences and shortcuts keep working.
+    static let isIntelBuild = Bundle.main.infoDictionary?["BlockintoshHostArchitecture"] as? String == "x86_64"
     static let engineID = "mcsoda-x64"
     static let legacyEngineID = "gamehub-x64"
     static func canonicalEngine(_ identifier: String) -> String {
@@ -465,13 +475,16 @@ final class LauncherModel: ObservableObject {
         selectedProfileID = direct?["profile"] as? String ?? UserDefaults.standard.string(forKey: "profile") ?? "default"
         let requestedEngine = Self.canonicalEngine(direct?["engine"] as? String ?? UserDefaults.standard.string(forKey: "engine") ?? Self.engineID)
         // Retain either supported runtime while recovering stale legacy preferences.
-        engine = direct == nil && ![Self.engineID, Self.fexEngineID].contains(requestedEngine) ? Self.engineID : requestedEngine
+        engine = Self.isIntelBuild ? Self.engineID :
+            direct == nil && ![Self.engineID, Self.fexEngineID].contains(requestedEngine) ? Self.engineID : requestedEngine
+        unifiedSignInEnabled = UserDefaults.standard.object(forKey: "unifiedSignInEnabled.v1") as? Bool ?? LauncherRelease.hasUnifiedAuthEngine
         metalHUD = direct?["metalHUD"] as? Bool ?? UserDefaults.standard.object(forKey: "metalHUD") as? Bool ?? true
         verboseLogging = UserDefaults.standard.bool(forKey: "verboseLogging")
         latencyTrace = UserDefaults.standard.bool(forKey: "latencyTrace")
         tripleBuffering = UserDefaults.standard.bool(forKey: "tripleBuffering")
         advancedFreezeDiagnostics = UserDefaults.standard.bool(forKey: "advancedFreezeDiagnostics")
-        if engine == Self.fexEngineID { graphicsBackend = "fex-vkd3d" }
+        if Self.isIntelBuild { graphicsBackend = "intel-vkd3d" }
+        else if engine == Self.fexEngineID { graphicsBackend = "fex-vkd3d" }
         let legacyBuild = UserDefaults.standard.string(forKey: "selectedBuildPath") ?? ""
         selectedPath = direct?["gamePath"] as? String ?? LauncherPreferences.buildPath(for: selectedProfileID, fallback: legacyBuild)
         guard !preview else { return }
@@ -517,7 +530,8 @@ final class LauncherModel: ObservableObject {
         task.arguments = ["-u", "-B", workspace + "/scripts/launcher_service.py", "--profile", selectedProfileID, "--runtime", engine] + arguments
         task.currentDirectoryURL = URL(fileURLWithPath: workspace)
         var env = ProcessInfo.processInfo.environment
-        if LauncherRelease.isUnifiedAuth { env["BOM_UNIFIED_AUTH"] = "1" }
+        if LauncherRelease.hasUnifiedAuthEngine { env["BOM_UNIFIED_AUTH"] = "1" }
+        env["BOM_SIGN_IN_MODE"] = unifiedSignInEnabled ? "unified" : "separate"
         if LauncherRelease.unifiedAuthSharesData { env["BOM_UNIFIED_AUTH_DATA"] = "shared" }
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["BOM_CREDENTIAL_HELPER"] = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/BedrockCredentials").path
@@ -629,12 +643,15 @@ final class LauncherModel: ObservableObject {
             graphicsByEdition = result.graphicsByEdition
             highDPI = result.highDPI ?? false
             metal3Fallback = result.metal3Fallback ?? (ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27)
+            intelBuild = result.intelBuild ?? Self.isIntelBuild
             fexMetalFXScale = result.fexMetalFXScale ?? "off"
             fexRayTracing = result.fexRayTracing ?? false
-            uwpAvailable = result.uwpAvailable ?? false
-            uwpExperimental = result.uwpExperimental ?? false
-            uwpFEXAvailable = result.uwpFEXAvailable ?? false
-            if !uwpExperimental && !LauncherRelease.isUWPPrototype && edition == "uwp" { edition = "release" }
+            uwpAvailable = !intelBuild && (result.uwpAvailable ?? false)
+            uwpExperimental = !intelBuild && (result.uwpExperimental ?? false)
+            uwpFEXAvailable = !intelBuild && (result.uwpFEXAvailable ?? false)
+            if (intelBuild || (!uwpExperimental && !LauncherRelease.isUWPPrototype)) && edition == "uwp" {
+                edition = "release"
+            }
             fexDLSS = result.fexDLSS ?? false
             fexDLSSQuality = result.fexDLSSQuality ?? "performance"
             fexMetalFXSharpness = result.fexMetalFXSharpness ?? "auto"
@@ -1116,8 +1133,8 @@ final class LauncherModel: ObservableObject {
             task.standardOutput = pipe; task.standardError = pipe
             process = task; busy = true; xboxSigningIn = true
             xboxCode = nil; xboxURL = nil; xboxExpires = nil
-            xboxMessage = LauncherRelease.isUnifiedAuth ? "Opening Microsoft sign-in for Store and Xbox…" : "Contacting Microsoft…"
-            status = LauncherRelease.isUnifiedAuth ? "Microsoft sign-in" : "Xbox sign-in"
+            xboxMessage = "Contacting Microsoft for Xbox sign-in…"
+            status = "Xbox sign-in"
             try task.run()
             Task {
                 await Task.detached {
@@ -1180,9 +1197,9 @@ final class LauncherModel: ObservableObject {
         guard canOperate else { return }
         run(["profile-account", "--account", identifier], label: "Saving profile account")
     }
-    func signInStore(account: String) {
+    func signInStore(profile: String) {
         guard canOperate else { return }
-        run(["account-store-login", "--account", account], label: "Opening Microsoft Store sign-in")
+        run(["account-store-login", "--profile", profile], label: "Opening Microsoft Store sign-in")
     }
 
     func play() { launchMinecraft(editor: false) }
@@ -1286,7 +1303,7 @@ final class LauncherModel: ObservableObject {
     /// Builds' install: always beside the builds already there (--side-by-side), so choosing a version, or the latest,
     /// never replaces one a profile uses
     func install() {
-        guard canOperate else { return }
+        guard canOperate, !intelBuild || edition != "uwp" else { return }
         run(downloadArguments(edition: edition, version: downloadVersion) + ["--side-by-side"],
             label: downloadVersion == "latest" ? "Installing the latest Minecraft" : "Installing Minecraft " + downloadVersion)
     }
@@ -1351,7 +1368,7 @@ final class LauncherModel: ObservableObject {
     }
     func switchRuntime(_ requested: String) {
         let identifier = Self.canonicalEngine(requested)
-        guard canOperate, [Self.engineID, Self.fexEngineID].contains(identifier), engine != identifier else { return }
+        guard canOperate, !intelBuild, [Self.engineID, Self.fexEngineID].contains(identifier), engine != identifier else { return }
         engine = identifier
         if identifier == Self.fexEngineID { graphicsBackend = "fex-vkd3d" }
         gameSession = nil; richGameActivity = nil; remoteGameStarted = nil; richActivityUpdated = .distantPast; localWorldEnded = .distantPast
@@ -1365,7 +1382,7 @@ final class LauncherModel: ObservableObject {
         run(["graphics-backend", "--backend", identifier], label: "Saving graphics backend")
     }
     func installMetalSharp() {
-        guard canOperate else { return }
+        guard canOperate, !intelBuild else { return }
         run(["install-metalsharp"], label: "Installing Blockintosh Wine 6.0")
     }
     func installGPTK3() {
@@ -1503,7 +1520,7 @@ final class LauncherModel: ObservableObject {
         run(["display-setting", "--hidpi", enabled ? "on" : "off"], label: "Saving HiDPI display setting")
     }
     func setUWPExperimental(_ enabled: Bool) {
-        guard canOperate, uwpAvailable else { return }
+        guard canOperate, !intelBuild, uwpAvailable else { return }
         if !enabled && edition == "uwp" { edition = "release"; catalogue = []; downloadVersion = "latest" }
         run(["uwp-setting", "--enabled", enabled ? "on" : "off"], label: "Saving the Windows 10 Edition option")
     }

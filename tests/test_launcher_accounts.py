@@ -86,6 +86,14 @@ class AccountTests(unittest.TestCase):
         accounts.assign(profile['id'], 'inherit')
         self.assertEqual(accounts.resolve(profile['id']), 'default')
 
+    def test_broker_store_status_uses_vault_status_action(self):
+        import launcher_auth
+        expected = {'saved': True, 'available': True}
+        with patch.object(launcher_auth, 'enabled', return_value=True), \
+                patch.object(launcher_auth, 'vault', return_value=expected) as vault:
+            self.assertEqual(accounts.store_status('default'), expected)
+        vault.assert_called_once_with('status', 'default')
+
     def test_removing_account_disables_pins_and_does_not_select_another(self):
         self.linked('default'); a = accounts.add(); self.linked(a, 'Other', '67890')
         p = profiles.create_profile('Pinned'); accounts.assign(p['id'], 'default')
@@ -97,6 +105,20 @@ class AccountTests(unittest.TestCase):
         self.assertIsNone(accounts.state()['selected'])
         self.assertEqual(accounts.store_scope(p['id']), 'default')
         self.assertEqual(accounts.store_scope('default'), 'default')
+
+    def test_removing_combined_account_preserves_profile_store_choice(self):
+        self.linked('default')
+        profile = profiles.create_profile('Independent Store')
+        value = {'version': 1,
+                 'accounts': [{'id': 'default', 'storeScope': 'default', 'authProvider': 'blockintosh-v1'}],
+                 'selected': 'default', 'profiles': {profile['id']: 'default'}, 'removed': [],
+                 'storeGlobal': 'default',
+                 'storeProfiles': {profile['id']: '44444444-4444-4444-8444-444444444444'}}
+        accounts.save(value)
+        with patch.object(accounts, 'launcher_auth_enabled', return_value=True):
+            accounts.forget('default')
+        self.assertEqual(accounts.state()['storeProfiles'][profile['id']],
+                         '44444444-4444-4444-8444-444444444444')
 
     def test_logout_adopts_legacy_then_cleans_all_prefixes_without_store_delete(self):
         self.linked('default'); profiles.create_profile('Second')
@@ -176,6 +198,32 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], [str(binary), 'login'])
         self.assertEqual(run.call_args.kwargs['env']['BOM_XODUS_PROFILE'], a)
         self.assertEqual(accounts.resolve('default'), 'default')
+
+    def test_store_signin_command_assigns_an_independent_profile_scope(self):
+        profile = profiles.create_profile('Separate Store')
+        with patch.object(service, 'DATA', self.data), \
+             patch.object(service.launcher_auth, 'enabled', return_value=True), \
+             patch.object(service.launcher_auth, 'sign_in_store_only') as sign_in, \
+             patch.object(service, 'game_running', return_value=False), \
+             patch.object(sys, 'argv', ['launcher_service', 'account-store-login', '--profile', profile['id']]):
+            service.main()
+        self.assertEqual(accounts.store_scope(profile['id']), profile['id'])
+        self.assertEqual(sign_in.call_args.args[0], profile['id'])
+
+    def test_xbox_refresh_uses_combined_sign_in_in_unified_mode(self):
+        identifier = '123e4567-e89b-12d3-a456-426614174000'
+        with patch.object(service, 'DATA', self.data), \
+                patch.object(service.launcher_auth, 'enabled', return_value=True), \
+                patch.object(service.launcher_auth, 'unified_sign_in_enabled', return_value=True), \
+                patch.object(service, 'game_running', return_value=False), \
+                patch.object(accounts, 'find_account', return_value={'id': identifier}), \
+                patch.object(service.launcher_auth, 'add_account') as combined, \
+                patch.object(xbox, 'sign_in') as separate, \
+                patch.object(sys, 'argv', ['launcher_service', 'xbox-login', '--account', identifier]):
+            service.main()
+        combined.assert_called_once()
+        self.assertEqual(combined.call_args.kwargs, {'replace': identifier})
+        separate.assert_not_called()
 
     def test_play_command_uses_effective_account_store_scope_not_profile_scope(self):
         a = accounts.add(); self.linked(a); accounts.select(a)

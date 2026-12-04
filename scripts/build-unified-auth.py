@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import shlex
@@ -11,7 +12,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / 'artifacts/unified-auth'
+OUTPUT_ROOT = ROOT / 'artifacts/unified-auth'
+OUTPUT = OUTPUT_ROOT
 OVERLAY = ROOT / 'native/BlockintoshCore'
 # Same floor as the launcher (release.json), so unified sign-in reaches every supported Mac.
 MINIMUM_MACOS = json.loads((ROOT / 'release.json').read_text())['minimumMacOS']
@@ -196,6 +198,8 @@ def require_system_links(binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--architecture', choices=('arm64', 'x86_64'),
+                        default='arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64')
     parser.add_argument('--stage-only', action='store_true')
     parser.add_argument('--build-staged', action='store_true')
     signing = parser.add_mutually_exclusive_group()
@@ -205,6 +209,8 @@ def main():
     parser.add_argument('--cargo', default=shutil.which('cargo') or (str(local_cargo) if local_cargo.is_file() else None))
     parser.add_argument('--test', action='store_true')
     args = parser.parse_args()
+    global OUTPUT
+    OUTPUT = OUTPUT_ROOT if args.architecture == 'arm64' else OUTPUT_ROOT.with_name('unified-auth-x86_64')
     OUTPUT.mkdir(parents=True, exist_ok=True)
     source = OUTPUT / 'source' if args.build_staged else stage()
     if args.stage_only:
@@ -214,16 +220,19 @@ def main():
         parser.error('Provide --identity for the credential owner, or --ad-hoc for a local experiment.')
     if not args.cargo:
         parser.error('Rust/Cargo is required to build the internal Store engine.')
-    run(['xcrun', 'swiftc', '-module-cache-path', OUTPUT / 'module-cache', '-target', 'arm64-apple-macos' + MINIMUM_MACOS,
+    target = args.architecture + '-apple-darwin'
+    run(['xcrun', 'swiftc', '-module-cache-path', OUTPUT / 'module-cache',
+         '-target', args.architecture + '-apple-macos' + MINIMUM_MACOS,
          ROOT / 'native/BlockintoshAuth/main.swift', '-o', OUTPUT / 'BlockintoshAuth'])
     run(['/usr/bin/codesign', '--force', '--sign', '-' if args.ad_hoc else args.identity,
          '--identifier', 'dev.blockintosh.auth', OUTPUT / 'BlockintoshAuth'])
     command = [args.cargo, 'test' if args.test else 'build', '--locked', '--manifest-path', source / 'Cargo.toml',
-               '-p', 'xodus-cli', '--bin', 'blockintosh-engine']
+               '-p', 'xodus-cli', '--bin', 'blockintosh-engine', '--target', target]
     if not args.test: command.append('--release')
     env = dict(os.environ)
     env['MACOSX_DEPLOYMENT_TARGET'] = MINIMUM_MACOS
-    env['CARGO_TARGET_DIR'] = str(OUTPUT / 'target')
+    target_dir = OUTPUT / 'target'
+    env['CARGO_TARGET_DIR'] = str(target_dir)
     toolchain = ROOT / 'artifacts/release-066/toolchain'
     # Reuse this repository's isolated tools when present, without changing the
     # user's shell, Homebrew installation or signing identities.
@@ -237,15 +246,31 @@ def main():
             break
     # A static OpenSSL for minimumMacOS (scripts/build-static-openssl.py), else the release toolchain's.
     static = json.loads((ROOT / 'sources.lock.json').read_text()).get('openssl_static', {}).get('version')
-    for openssl in ((ROOT / 'artifacts/openssl-static' / static) if static else None, toolchain / 'openssl/openssl@3/3.6.2'):
+    static_root = ROOT / 'artifacts/openssl-static' / static if static else None
+    candidates = ([static_root] if args.architecture == 'arm64' else
+                  [static_root / 'x86_64'] if static_root else [])
+    if args.architecture == 'arm64':
+        candidates.append(toolchain / 'openssl/openssl@3/3.6.2')
+    selected_openssl = None
+    for openssl in candidates:
         if openssl and (openssl / 'lib/libcrypto.a').is_file():
-            env.setdefault('OPENSSL_DIR', str(openssl)); env.setdefault('OPENSSL_STATIC', '1')
-            break
+            archs = subprocess.run(['/usr/bin/lipo', '-archs', str(openssl / 'lib/libcrypto.a')],
+                                  capture_output=True, text=True)
+            if archs.returncode == 0 and args.architecture in archs.stdout.split():
+                selected_openssl = openssl
+                break
+    if selected_openssl:
+        env.setdefault('OPENSSL_DIR', str(selected_openssl))
+        env.setdefault('OPENSSL_STATIC', '1')
+    else:
+        raise SystemExit('Build static OpenSSL for ' + args.architecture +
+                         ' first with scripts/build-static-openssl.py --architecture ' + args.architecture + '.')
     cmake = toolchain / 'cmake/cmake-4.1.2-macos-universal/CMake.app/Contents/bin'
     env['PATH'] = os.pathsep.join([str(Path(args.cargo).parent), str(cmake), env.get('PATH', '')])
     run(command, env=env)
     if args.test: return
-    shutil.copy2(OUTPUT / 'target/release/blockintosh-engine', OUTPUT / 'blockintosh-engine')
+    engine_binary = target_dir / target / 'release/blockintosh-engine'
+    shutil.copy2(engine_binary, OUTPUT / 'blockintosh-engine')
     require_system_links(OUTPUT / 'blockintosh-engine')
     run(['/usr/bin/codesign', '--force', '--sign', '-', OUTPUT / 'blockintosh-engine'])
     wrapper = OUTPUT / 'blockintosh-core'
@@ -257,7 +282,7 @@ def main():
     wrapper.chmod(0o755)
     # Production packaging (build-beta-app.py) accepts these binaries only when
     # this record matches them and the staged source still matches the overlay.
-    record = {'minimumMacOS': MINIMUM_MACOS, 'adHoc': bool(args.ad_hoc),
+    record = {'minimumMacOS': MINIMUM_MACOS, 'architecture': args.architecture, 'adHoc': bool(args.ad_hoc),
               'sourceManifestSHA256': hashlib.sha256((source / 'blockintosh-source.json').read_bytes()).hexdigest(),
               'products': {name: hashlib.sha256((OUTPUT / name).read_bytes()).hexdigest() for name in PRODUCTS}}
     (OUTPUT / 'unified-auth-build.json').write_text(json.dumps(record, indent=2) + '\n')

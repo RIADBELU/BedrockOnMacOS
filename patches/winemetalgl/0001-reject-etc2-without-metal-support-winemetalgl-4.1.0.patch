@@ -1,0 +1,232 @@
+--- a/src/core/metal/device.h
++++ b/src/core/metal/device.h
+@@ -11,6 +11,7 @@
+ struct DeviceCaps {
+     bool bcTextures = false;            // BC1-7 (S3TC, RGTC, BPTC)
+     bool astcTextures = false;          // ASTC LDR (Apple GPUs)
++    bool etc2Textures = false;          // ETC2/EAC native texture support (Apple GPU family 2+)
+     bool depth24Stencil8 = false;       // never on Apple GPUs; emulated with D32F_S8
+     bool meshShaders = false;           // Metal 3 mesh pipelines (geometry-shader emulation)
+     bool framebufferFetch = false;      // programmable blending (logic op emulation)
+--- a/src/core/metal/device.mm
++++ b/src/core/metal/device.mm
+@@ -23,6 +23,10 @@
+     std::strncpy(name_, device_.name.UTF8String, sizeof(name_) - 1);
+     caps_.bcTextures = device_.supportsBCTextureCompression;
+     caps_.astcTextures = [device_ supportsFamily:MTLGPUFamilyApple2];
++    // Metal's feature table places EAC/ETC2 pixel formats in Apple GPU
++    // family 2 and later; Mac GPU family 2 does not include them.
++    caps_.etc2Textures = [device_ supportsFamily:MTLGPUFamilyApple2];
++    if (const char* v = std::getenv("WINEMETALGL_ETC2_TEXTURES"); v && v[0] == '0') caps_.etc2Textures = false;
+     caps_.depth24Stencil8 = device_.depth24Stencil8PixelFormatSupported;
+     caps_.meshShaders = [device_ supportsFamily:MTLGPUFamilyMetal3];
+     caps_.framebufferFetch = [device_ supportsFamily:MTLGPUFamilyApple1];
+--- a/src/core/metal/pixel_format.mm
++++ b/src/core/metal/pixel_format.mm
+@@ -1,8 +1,12 @@
+ #include "core/metal/pixel_format.h"
+ 
++#include "core/metal/device.h"
++
+ namespace wmgl {
+ 
+ MTLPixelFormat mtlPixelFormat(Storage storage) {
++    if (storage >= Storage::ETC2_RGB8 && storage <= Storage::EAC_RG11Snorm && !Device::get().caps().etc2Textures)
++        return MTLPixelFormatInvalid;
+     switch (storage) {
+     case Storage::R8Unorm: return MTLPixelFormatR8Unorm;
+     case Storage::R8Snorm: return MTLPixelFormatR8Snorm;
+--- a/src/core/api/texture.mm
++++ b/src/core/api/texture.mm
+@@ -433,8 +433,12 @@
+     if (!info || !info->compressed) return false;
+     // KHR_texture_compression_astc_ldr: OpenGL ES contexts.
+     if (storageIsAstc(info->storage)) return ctx.isEs() && Device::get().caps().astcTextures;
+-    if (info->storage >= Storage::ETC2_RGB8 && info->storage <= Storage::EAC_RG11Snorm)
+-        return ctx.version() >= 43 || ctx.hasExtension("GL_ARB_ES3_compatibility");  // native on Apple GPUs
++    if (info->storage >= Storage::ETC2_RGB8 && info->storage <= Storage::EAC_RG11Snorm) {
++        const bool etc2InApi = ctx.version() >= 43 || (ctx.isEs() && ctx.version() >= 30) ||
++                               ctx.hasExtension("GL_ARB_ES3_compatibility");
++        return Device::get().caps().etc2Textures &&
++               etc2InApi;
++    }
+     if (!Device::get().caps().bcTextures) return false;
+     // LATC and 3Dc: luminance formats, compatibility profile only.
+     if (info->baseFormat == GL_LUMINANCE || info->baseFormat == GL_LUMINANCE_ALPHA) return ctx.isCompat();
+--- a/src/core/api/get.mm
++++ b/src/core/api/get.mm
+@@ -471,14 +471,14 @@
+         if (caps.bcTextures)
+             formats = {GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
+                        GL_COMPRESSED_RGBA_S3TC_DXT5_EXT};
+-        if (ctx.version() >= 43)
++        if ((ctx.version() >= 43 || (ctx.isEs() && ctx.version() >= 30)) && caps.etc2Textures)
+             for (int64_t f : {GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2, GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2,
+                               GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_COMPRESSED_RGBA8_ETC2_EAC,
+                               GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, GL_COMPRESSED_R11_EAC, GL_COMPRESSED_SIGNED_R11_EAC,
+                               GL_COMPRESSED_RG11_EAC, GL_COMPRESSED_SIGNED_RG11_EAC})
+                 formats.push_back(f);
+         if (ctx.isEs()) {
+-            formats.push_back(0x8D64);  // GL_ETC1_RGB8_OES
++            if (caps.etc2Textures) formats.push_back(0x8D64);  // GL_ETC1_RGB8_OES uses the ETC2 RGB8 storage.
+             if (caps.astcTextures)
+                 for (int64_t i = 0; i < 14; ++i) {
+                     formats.push_back(0x93B0 + i);  // GL_COMPRESSED_RGBA_ASTC_*_KHR
+--- a/src/core/es_context.mm
++++ b/src/core/es_context.mm
+@@ -40,10 +40,11 @@
+     // Formats and compression.
+     add({"GL_EXT_color_buffer_half_float", "GL_EXT_texture_compression_s3tc", "GL_EXT_texture_compression_s3tc_srgb",
+          "GL_EXT_texture_compression_rgtc", "GL_EXT_texture_compression_bptc", "GL_EXT_texture_filter_anisotropic",
+-         "GL_OES_compressed_ETC1_RGB8_texture", "GL_EXT_texture_sRGB_decode", "GL_EXT_texture_sRGB_R8",
++         "GL_EXT_texture_sRGB_decode", "GL_EXT_texture_sRGB_R8",
+          "GL_EXT_texture_sRGB_RG8", "GL_EXT_texture_norm16",
+          "GL_EXT_render_snorm", "GL_EXT_texture_mirror_clamp_to_edge",
+          "GL_EXT_depth_clamp", "GL_EXT_texture_shadow_lod"});
++    if (Device::get().caps().etc2Textures) add({"GL_OES_compressed_ETC1_RGB8_texture"});
+     if (Device::get().caps().astcTextures)
+         add({"GL_KHR_texture_compression_astc_ldr", "GL_KHR_texture_compression_astc_sliced_3d"});
+     // Advanced blending in the fragment function (framebuffer fetch, which
+--- a/tests/gpu/gl43_tests.cpp
++++ b/tests/gpu/gl43_tests.cpp
+@@ -1,4 +1,5 @@
+ // GL 4.3 features.
++#include <algorithm>
+ #include <cmath>
+ #include <cstdlib>
+ #include <string>
+@@ -504,12 +505,22 @@
+ // Uncompressed data uploaded into BPTC, ETC2 and EAC textures is compressed
+ // by the driver, and glGetTexImage decodes it again (GPU decode).
+ GPU_TEST_VERSION(gpu_gl43_compress_on_upload, 43) {
++    GLint formatCount = 0;
++    glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &formatCount);
++    std::vector<GLint> compressedFormats(static_cast<size_t>(formatCount));
++    if (formatCount) glGetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, compressedFormats.data());
++    const auto listed = [&](GLenum format) {
++        return std::find(compressedFormats.begin(), compressedFormats.end(), static_cast<GLint>(format)) != compressedFormats.end();
++    };
+     struct Case { GLenum internal; GLenum format; int components; };
+     const Case cases[] = {{GL_COMPRESSED_RGBA_BPTC_UNORM, GL_RGBA, 4}, {GL_COMPRESSED_RGB8_ETC2, GL_RGB, 3},
+                           {GL_COMPRESSED_RGBA8_ETC2_EAC, GL_RGBA, 4}, {GL_COMPRESSED_R11_EAC, GL_RED, 1},
+                           {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, GL_RGBA, 4}};
+     const uint8_t solid[4] = {200, 100, 50, 255};
+     for (const Case& c : cases) {
++        if ((c.internal == GL_COMPRESSED_RGB8_ETC2 || c.internal == GL_COMPRESSED_RGBA8_ETC2_EAC ||
++             c.internal == GL_COMPRESSED_R11_EAC) && !listed(c.internal))
++            continue;
+         GLuint tex = 0;
+         glGenTextures(1, &tex);
+         glBindTexture(GL_TEXTURE_2D, tex);
+@@ -524,9 +535,70 @@
+             const int diff = std::abs(static_cast<int>(back[static_cast<size_t>(ch)]) - solid[ch]);
+             if (diff > 12) std::fprintf(stderr, "  format 0x%x channel %d: %u, expected %u\n", c.internal, ch, back[static_cast<size_t>(ch)], solid[ch]);
+             CHECK(diff <= 12);
++        }
++        glDeleteTextures(1, &tex);
++    }
++}
++
++GPU_TEST_VERSION(gpu_gl43_etc2_rejects_unsupported_uploads, 43) {
++    GLint formatCount = 0;
++    glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &formatCount);
++    std::vector<GLint> compressedFormats(static_cast<size_t>(formatCount));
++    if (formatCount) glGetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, compressedFormats.data());
++    struct Case {
++        GLenum internal;
++        GLenum transferFormat;
++        GLenum transferType;
++        int components;
++        int blockBytes;
++    };
++    const Case cases[] = {
++        {GL_COMPRESSED_RGB8_ETC2, GL_RGB, GL_UNSIGNED_BYTE, 3, 8},
++        {GL_COMPRESSED_SRGB8_ETC2, GL_RGB, GL_UNSIGNED_BYTE, 3, 8},
++        {GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_RGBA, GL_UNSIGNED_BYTE, 4, 8},
++        {GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_RGBA, GL_UNSIGNED_BYTE, 4, 8},
++        {GL_COMPRESSED_RGBA8_ETC2_EAC, GL_RGBA, GL_UNSIGNED_BYTE, 4, 16},
++        {GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, GL_RGBA, GL_UNSIGNED_BYTE, 4, 16},
++        {GL_COMPRESSED_R11_EAC, GL_RED, GL_UNSIGNED_BYTE, 1, 8},
++        {GL_COMPRESSED_SIGNED_R11_EAC, GL_RED, GL_BYTE, 1, 8},
++        {GL_COMPRESSED_RG11_EAC, GL_RG, GL_UNSIGNED_BYTE, 2, 16},
++        {GL_COMPRESSED_SIGNED_RG11_EAC, GL_RG, GL_BYTE, 2, 16},
++    };
++    const auto listed = [&](GLenum format) {
++        return std::find(compressedFormats.begin(), compressedFormats.end(), static_cast<GLint>(format)) != compressedFormats.end();
++    };
++    const bool etc2Listed = listed(GL_COMPRESSED_RGB8_ETC2);
++    const uint8_t block[16] = {};
++    for (const Case& c : cases) {
++        const bool supported = listed(c.internal);
++        CHECK_EQ(supported, etc2Listed);
++
++        GLuint tex = 0;
++        glGenTextures(1, &tex);
++        glBindTexture(GL_TEXTURE_2D, tex);
++        glCompressedTexImage2D(GL_TEXTURE_2D, 0, c.internal, 4, 4, 0, c.blockBytes, block);
++        CHECK_EQ(glGetError(), supported ? GL_NO_ERROR : GL_INVALID_ENUM);
++        glDeleteTextures(1, &tex);
++
++        glGenTextures(1, &tex);
++        glBindTexture(GL_TEXTURE_2D, tex);
++        std::vector<uint8_t> pixels(static_cast<size_t>(16 * c.components), 127);
++        glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(c.internal), 4, 4, 0, c.transferFormat, c.transferType,
++                     pixels.data());
++        CHECK_EQ(glGetError(), supported ? GL_NO_ERROR : GL_INVALID_ENUM);
++        glDeleteTextures(1, &tex);
++
++        glGenTextures(1, &tex);
++        glBindTexture(GL_TEXTURE_2D, tex);
++        glTexStorage2D(GL_TEXTURE_2D, 1, c.internal, 4, 4);
++        CHECK_EQ(glGetError(), supported ? GL_NO_ERROR : GL_INVALID_ENUM);
++        if (supported) {
++            glCompressedTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, 4, c.internal, c.blockBytes, block);
++            CHECK_GL();
+         }
+         glDeleteTextures(1, &tex);
+     }
++    CHECK_GL();
+ }
+ 
+ // BC6H (signed and unsigned float) from float data, decoded back.
+--- a/tests/gpu/es_tests.cpp
++++ b/tests/gpu/es_tests.cpp
+@@ -1,6 +1,7 @@
+ // OpenGL ES contexts (WGL_EXT_create_context_es_profile): their strings,
+ // GLSL ES shaders and the ES 3.2 features (advanced blending, ASTC).
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <cstring>
+ #include <string>
+@@ -28,6 +29,30 @@
+     CHECK_EQ(glGetError(), static_cast<GLenum>(GL_INVALID_ENUM));
+ }
+ 
++GPU_TEST_ES(gpu_es_etc2_formats_follow_metal_support, 32) {
++    GLint formatCount = 0;
++    glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &formatCount);
++    std::vector<GLint> formats(static_cast<size_t>(formatCount));
++    if (formatCount) glGetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, formats.data());
++    const auto listed = [&](GLenum format) {
++        return std::find(formats.begin(), formats.end(), static_cast<GLint>(format)) != formats.end();
++    };
++    const bool etc2Listed = listed(GL_COMPRESSED_RGB8_ETC2);
++    CHECK_EQ(listed(GL_COMPRESSED_SRGB8_ETC2), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_RGBA8_ETC2_EAC), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_R11_EAC), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_SIGNED_R11_EAC), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_RG11_EAC), etc2Listed);
++    CHECK_EQ(listed(GL_COMPRESSED_SIGNED_RG11_EAC), etc2Listed);
++    CHECK_EQ(listed(0x8D64 /* GL_ETC1_RGB8_OES */), etc2Listed);
++    const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
++    CHECK_EQ(extensions && std::strstr(extensions, "GL_OES_compressed_ETC1_RGB8_texture") != nullptr, etc2Listed);
++    CHECK_GL();
++}
++
+ // GLSL ES 1.00 (no #version) draws from vertex array 0 with client memory arrays.
+ GPU_TEST_ES(gpu_es_glsl100_client_arrays, 20) {
+     GLuint p = program("attribute vec2 position; void main() { gl_Position = vec4(position, 0.0, 1.0); }\n",

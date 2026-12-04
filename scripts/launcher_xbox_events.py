@@ -6,8 +6,8 @@ achievements from those reports. On Windows, Gaming Services uploads what the
 game passes to XGameEventWrite; here the GDK runtime records each call
 (patches/gdk/0006) and this module uploads exactly those records, once each,
 for the signed-in account. It never creates, edits, merges or replays an
-event, and only runs for a session that was Minecraft for Windows from launch
-and whose profile opted in.
+event, and only runs for an online session whose profile opted in. Event
+tickets are minted for the selected Xbox account independently of Store sign-in.
 
 Wire format, by source (docs/achievements.md):
 - Microsoft's Xbox Live SDK (xbox-live-api, MIT), events_service_xsapi /
@@ -271,11 +271,13 @@ class UnlockWatcher:
 class Uploader:
     """Upload one session's recorded events while the game runs, then finish."""
 
-    def __init__(self, session, tickets, *, send=post, clock=time.time, emit=print, dry_run=False, unlocks=None):
+    def __init__(self, session, tickets, *, send=post, clock=time.time,
+                 emit=print, dry_run=False, unlocks=None, expected_xuid=None):
         self.session = Path(session)
         self._tickets = tickets          # () -> {'device': (uhs, token, expiry), 'user': (...)}
         self._send, self._clock, self.emit = send, clock, emit
         self.dry_run = dry_run
+        self.expected_xuid = expected_xuid
         self._cached = None
         self._stop = threading.Event()
         self._thread = None
@@ -325,6 +327,8 @@ class Uploader:
                 self.state['offset'] = end
                 save_state(self.session, self.state)
                 continue
+            if self.expected_xuid is not None and users != {self.expected_xuid}:
+                return False
             if self.dry_run:
                 self.emit('Xbox achievements (dry run): would send %d events (%d achievement reports).'
                           % (len(lines), awarded))

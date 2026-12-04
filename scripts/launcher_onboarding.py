@@ -12,8 +12,15 @@ def snapshot(profile, xodus):
     except RuntimeError as error:
         rosetta = {'ready': False, 'message': str(error)}
     scope = accounts.store_scope(profile)
+    identifier = accounts.resolve(profile)
+    xbox = accounts.metadata(identifier) if identifier else {}
+    import launcher_auth
+    available = (all(path.is_file() for path in (launcher_auth.core_path(), launcher_auth.engine_path(),
+                                                  launcher_auth.helper_path()))
+                 if launcher_auth.enabled() else xodus.is_file())
     return {'store': accounts.store_status(scope), 'storeScope': scope,
-            'xodusAvailable': xodus.is_file(), 'rosetta': rosetta}
+            'xodusAvailable': available, 'xboxLinked': xbox.get('linked') is True,
+            'xboxPrepared': xbox.get('prepared') is True, 'rosetta': rosetta}
 
 
 def sign_in(profile, expected_scope, xodus):
@@ -22,12 +29,19 @@ def sign_in(profile, expected_scope, xodus):
         raise RuntimeError('The selected account changed. Check setup again before signing in.')
     import launcher_auth
     if launcher_auth.enabled():
-        identifier = launcher_auth.add_account(lambda event: None, replace=accounts.resolve(profile))
-        if accounts.resolve(profile) != identifier:
+        if not all(path.is_file() for path in (launcher_auth.core_path(), launcher_auth.engine_path(),
+                                                launcher_auth.helper_path())):
+            raise RuntimeError('Microsoft sign-in components are missing. Reinstall Blockintosh, then try again.')
+        if launcher_auth.unified_sign_in_enabled():
+            identifier = launcher_auth.add_account(lambda _event: None, replace=accounts.resolve(profile))
             accounts.assign(profile, identifier)
+            accounts.assign_store_scope(profile, identifier)
+        else:
+            scope = accounts.assign_store_scope(profile, profile)
+            launcher_auth.sign_in_store_only(scope)
         return snapshot(profile, xodus)
     if not xodus.is_file():
-        raise RuntimeError('Xodus is missing. Reinstall Blockintosh, then try again.')
+        raise RuntimeError('Microsoft sign-in components are missing. Reinstall Blockintosh, then try again.')
     if scope != 'default' and b'BOM_XODUS_PROFILE' not in xodus.read_bytes():
         raise RuntimeError('This Xodus build cannot sign in for the selected account. Update Blockintosh.')
     # Xodus owns the Microsoft webview. Its output may contain authentication

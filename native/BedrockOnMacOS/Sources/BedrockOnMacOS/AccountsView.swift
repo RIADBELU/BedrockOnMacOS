@@ -3,8 +3,14 @@ import SwiftUI
 struct AccountsPage: View {
     @EnvironmentObject var model: LauncherModel
     var body: some View {
-        LauncherPageShell(title: "Your accounts", subtitle: "Xbox online play · Microsoft Store licensing") {
-            Button { model.signInXbox() } label: { Label("ADD ACCOUNT", systemImage: "plus.circle.fill") }
+        LauncherPageShell(title: "Your accounts",
+                          subtitle: model.unifiedSignInEnabled
+                              ? "One Microsoft sign-in · Store licensing + Xbox online play"
+                              : "Xbox online play · Microsoft Store licensing") {
+            Button { model.signInXbox() } label: {
+                Label(model.unifiedSignInEnabled ? "ADD MICROSOFT ACCOUNT" : "ADD XBOX ACCOUNT",
+                      systemImage: "plus.circle.fill")
+            }
                 .buttonStyle(MintButtonStyle()).disabled(!model.canOperate)
             Button("Play offline") { model.selectAccount("offline") }.disabled(!model.canOperate)
         } content: {
@@ -12,9 +18,12 @@ struct AccountsPage: View {
                 DashboardSection(title: "SAVED ACCOUNTS") {
                     DashboardFrame {
                         if model.accounts.isEmpty {
-                            LauncherEmpty(title: "Meet your next adventure", message: LauncherRelease.isUnifiedAuth
-                                ? "Add your Microsoft account once for Xbox online play and your Minecraft Store license. Your credentials are kept in macOS Keychain."
-                                : "Add an Xbox account to play online. Your credentials are kept in macOS Keychain.", symbol: "person.crop.circle")
+                            LauncherEmpty(title: model.unifiedSignInEnabled
+                                          ? "Connect your Microsoft account" : "Connect an Xbox account",
+                                          message: model.unifiedSignInEnabled
+                                              ? "One sign-in connects Microsoft Store licensing and Xbox online play."
+                                              : "Sign in to Xbox here for online play and friends. Microsoft Store licensing is managed separately for each profile.",
+                                          symbol: "person.crop.circle")
                         } else {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 10)], spacing: 10) {
                                 ForEach(model.accounts) { account in accountCard(account) }
@@ -39,15 +48,26 @@ struct AccountsPage: View {
                                            isOn: Binding(get: { model.xboxPresence }, set: model.setXboxPresence)).disabled(!model.canOperate)
                             LauncherToggle(title: "Xbox achievements (experimental)",
                                            detail: "Sends the game's own Xbox Live events for this account, as Minecraft for Windows does, so Xbox can grant achievements. Blockintosh never creates or changes events. Third-party clients are a gray area under Xbox's terms; off by default.",
-                                           isOn: Binding(get: { model.xboxAchievements }, set: model.setXboxAchievements)).disabled(!model.canOperate || !LauncherRelease.isUnifiedAuth)
+                                           isOn: Binding(get: { model.xboxAchievements }, set: model.setXboxAchievements)).disabled(!model.canOperate || !LauncherRelease.hasUnifiedAuthEngine)
                             if !model.xboxMessage.isEmpty { LauncherNote(model.xboxMessage) }
                             LauncherDetails(title: "Account details") {
                                 LauncherDetail(title: "Global selection", value: model.globalAccount?.name ?? "Offline")
-                                LauncherNote(LauncherRelease.isUnifiedAuth
-                                    ? "Your Microsoft account connects Xbox and the Store. The Store checks your Minecraft license for downloads and play."
-                                    : "Use the same Microsoft account for Xbox and Store sign-in. The Store checks your Minecraft license for downloads and play.")
+                                LauncherNote(model.unifiedSignInEnabled
+                                             ? "Microsoft Store licensing and Xbox online play use one sign-in."
+                                             : "Xbox online play and Microsoft Store licensing use separate sign-ins. Store licensing is configured per profile.")
                                 LauncherNote("Profiles can follow the global account, select another saved account or play offline.")
                                 LauncherNote(model.showingSkin ? "Showing this profile’s selected classic skin." : "Xbox pictures are cached after sign-in. A selected classic skin appears when its texture is available locally.")
+                            }
+                            LauncherPanel(title: "MICROSOFT STORE") {
+                                Text(model.store.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(LauncherTheme.text)
+                                if model.unifiedSignInEnabled {
+                                    LauncherNote("Store access for " + model.selectedProfileName + " uses the same Microsoft sign-in as Xbox. Use Add Microsoft Account above to connect or refresh it.")
+                                } else {
+                                    LauncherNote("Store access for " + model.selectedProfileName + " only. Xbox sign-in is managed separately above.")
+                                    Button(model.store.saved ? "REFRESH STORE SIGN-IN" : "SIGN IN TO MICROSOFT STORE") {
+                                        model.signInStore(profile: model.selectedProfileID)
+                                    }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate)
+                                }
                             }
                         }
                     }
@@ -61,9 +81,13 @@ struct AccountsPage: View {
                 PlayerPortrait(name: account.name, imagePath: account.avatarPath, size: 54, online: account.linked)
                 Spacer()
                 Menu {
-                    Button(LauncherRelease.isUnifiedAuth ? "Refresh Microsoft sign-in" : "Refresh Xbox sign-in") { model.signInXbox(account: account.id) }.disabled(!model.canOperate)
+                    Button(model.unifiedSignInEnabled ? "Refresh Microsoft sign-in" : "Refresh Xbox sign-in") {
+                        model.signInXbox(account: account.id)
+                    }.disabled(!model.canOperate)
                     Button("Refresh gamerpic") { Task { await model.refreshAccountPictures(force: true, accountID: account.id) } }
-                    Button(LauncherRelease.isUnifiedAuth ? "Remove Microsoft account" : "Remove Xbox account", role: .destructive) { model.removeXboxAccount(account.id) }.disabled(!model.canOperate)
+                    Button(model.unifiedSignInEnabled ? "Remove Microsoft account" : "Remove Xbox account", role: .destructive) {
+                        model.removeXboxAccount(account.id)
+                    }.disabled(!model.canOperate)
                 } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).accessibilityLabel("Actions for " + account.name)
             }
@@ -71,7 +95,7 @@ struct AccountsPage: View {
             Text(account.needsSignIn == true ? "SIGN IN AGAIN FOR 0.7.0"
                  : account.linked ? (account.prepared ? "READY FOR ONLINE PLAY" : "SAVED · REFRESHES ON PLAY") : "SIGN-IN NEEDED").font(.system(size: 7, weight: .heavy)).tracking(1).foregroundStyle(LauncherTheme.muted)
             if account.needsSignIn == true {
-                LauncherNote("Blockintosh now uses one Microsoft sign-in for Xbox and the Store. Sign in once more; your profiles and worlds stay as they are.")
+                LauncherNote("Sign in again to reconnect this Xbox account. Your profiles and worlds stay as they are.")
             }
             HStack {
                 if account.needsSignIn == true {
@@ -84,17 +108,10 @@ struct AccountsPage: View {
                 Spacer(minLength: 0)
             }.padding(.top, 8)
             Rectangle().fill(LauncherTheme.text.opacity(0.07)).frame(height: 1).padding(.vertical, 3)
-            HStack(spacing: 5) {
-                Image(systemName: account.store.saved ? "checkmark.shield" : "bag").foregroundStyle(LauncherTheme.mint)
-                Text(account.store.label).font(.system(size: 9)).foregroundStyle(LauncherTheme.muted)
-            }
-            if !LauncherRelease.isUnifiedAuth {
-                Button("Microsoft Store sign-in") { model.signInStore(account: account.id) }.disabled(!model.canOperate)
-            }
         }
     }
     private var signInPanel: some View {
-        LauncherPanel(title: "MICROSOFT SIGN-IN") {
+        LauncherPanel(title: model.unifiedSignInEnabled ? "MICROSOFT SIGN-IN" : "XBOX SIGN-IN") {
             LauncherNote(model.xboxMessage)
             if let code = model.xboxCode {
                 Text(code).font(.system(size: 27, weight: .bold, design: .monospaced)).tracking(2).textSelection(.enabled)

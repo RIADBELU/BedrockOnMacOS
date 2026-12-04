@@ -26,12 +26,23 @@ struct RuntimeSettingsView: View {
     private let mullionDLSSDetail = "Use Mullion’s MetalFX bridge when this game version includes DLSS. Select DLSS in-game. Ray Reconstruction requires macOS 26; Frame Generation requires macOS 27 and game support. Applies on the next launch."
     private let gptkDLSSDetail = "Use Apple’s DLSS-to-MetalFX bridge and report an NVIDIA GPU, so Minecraft offers DLSS. Select DLSS in-game. Runs GPTK on Metal 3. Applies on the next launch."
     private var fexInstalled: Bool { model.graphicsBackends.contains { $0.id == "fex-vkd3d" && $0.available } }
+    private var availableIntelRendererNames: [String] {
+        model.graphicsBackends
+            .filter { $0.id.hasPrefix("intel-") && $0.available }
+            .map { $0.id == "intel-dxvk" ? "DXVK" : "VKD3D-Proton" }
+    }
+    private var unavailableIntelRenderers: [GraphicsBackend] {
+        model.graphicsBackends.filter { $0.id.hasPrefix("intel-") && !$0.available }
+    }
     private var rendererName: String {
         if fex { return model.graphicsBackend == "fex-mullion" ? "Mullion" : "VKD3D-Proton" }
+        if model.graphicsBackend == "intel-dxvk" { return "DXVK" }
+        if model.graphicsBackend == "intel-vkd3d" { return "VKD3D-Proton" }
         return model.graphicsBackend == "dxmt" ? "Mullion" : model.graphicsBackend == "d3dmetal-gptk3" ? "GPTK 3" : "GPTK 4"
     }
     private var graphicsName: String {
-        rendererName + (model.graphicsBackend == "fex-mullion" || model.graphicsBackend == "dxmt" ? " · Experimental" : "")
+        rendererName + (model.graphicsBackend == "fex-mullion" || model.graphicsBackend == "dxmt" ||
+                        model.graphicsBackend.hasPrefix("intel-") ? " · Experimental" : "")
     }
     private var graphicsNote: String {
         switch model.graphicsBackend {
@@ -43,6 +54,10 @@ struct RuntimeSettingsView: View {
             return "VKD3D-Proton is the default graphics pipeline for FEX and offers the best performance."
         case "fex-mullion":
             return "Mullion is an experimental DirectX 12 renderer on Metal. Memory usage can be high; VKD3D-Proton remains the recommended FEX pipeline."
+        case "intel-dxvk":
+            return "On a tested 2019 MacBook Pro with Radeon Pro 5500M, DXVK reached a world but averaged about 3 FPS with flickering, terrain seams and tearing. Other Intel GPUs remain untested."
+        case "intel-vkd3d":
+            return "On the tested 2019 MacBook Pro with Radeon Pro 5500M, VKD3D-Proton crashed at startup during an ETC2 texture upload. Other Intel GPUs remain untested; ray tracing and MetalFX are unavailable in the Intel build."
         default:
             return "GPTK 4 is the default graphics pipeline for Rosetta and offers the best performance. Requires macOS 27.0 or later."
         }
@@ -50,14 +65,20 @@ struct RuntimeSettingsView: View {
 
     var body: some View {
         LauncherPanel(title: "RUNTIME") {
-            HStack(spacing: 8) {
-                runtimeButton("Rosetta", detail: "Blockintosh Wine 6.0", symbol: "cpu", selected: !fex, engine: LauncherModel.engineID)
-                runtimeButton("FEX", detail: "Blockintosh Wine 6.0", symbol: "bolt", selected: fex, engine: LauncherModel.fexEngineID)
-                    .disabled(uwpSelected && !model.uwpFEXAvailable)
+            if model.intelBuild {
+                LauncherDetail(title: "Runtime", value: "x86_64 build")
+            } else {
+                HStack(spacing: 8) {
+                    runtimeButton("Rosetta", detail: "Blockintosh Wine 6.0", symbol: "cpu", selected: !fex, engine: LauncherModel.engineID)
+                    runtimeButton("FEX", detail: "Blockintosh Wine 6.0", symbol: "bolt", selected: fex, engine: LauncherModel.fexEngineID)
+                        .disabled(uwpSelected && !model.uwpFEXAvailable)
+                }
+                .padding(.bottom, 6)
             }
-            .padding(.bottom, 6)
             if uwpSelected { LauncherNote(uwpNote) }
-            LauncherDetail(title: "Wine", value: fex ? "Blockintosh Wine 6.0 · Wine 11.22 · FEX" : "Blockintosh Wine 6.0 · Wine 11.22 · Rosetta")
+            LauncherDetail(title: "Wine", value: fex ? "Blockintosh Wine 6.0 · Wine 11.22 · FEX"
+                : model.intelBuild ? "Blockintosh Wine 6.0 · Wine 11.22 · x86_64"
+                : "Blockintosh Wine 6.0 · Wine 11.22 · Rosetta")
             LauncherDetail(title: "Graphics", value: graphicsName)
             if fex {
                 if !fexInstalled {
@@ -65,7 +86,23 @@ struct RuntimeSettingsView: View {
                 }
             }
             LauncherDivider()
-            if fex {
+            if model.intelBuild {
+                HStack(spacing: 8) {
+                    rendererButton("VKD3D-Proton", identifier: "intel-vkd3d")
+                    rendererButton("DXVK", identifier: "intel-dxvk")
+                }
+                LauncherNote(graphicsNote)
+                LauncherDetail(title: "Intel graphics drivers", value: availableIntelRendererNames.isEmpty
+                    ? "No compatible renderer on this Mac"
+                    : "Vulkan · MoltenVK · " + availableIntelRendererNames.joined(separator: " · ") + " · Bundled")
+                ForEach(unavailableIntelRenderers) { renderer in
+                    LauncherNote(renderer.description)
+                }
+                if availableIntelRendererNames.isEmpty {
+                    LauncherNote("Neither Intel Vulkan renderer can run Minecraft on this Mac. On an M-series Mac, use the Apple-silicon Blockintosh build.")
+                }
+                LauncherNote("The Intel build is experimental. Physical testing currently covers one 2019 MacBook Pro with Radeon Pro 5500M; both renderers have serious reported issues. On Apple silicon, its x86_64 runtime runs through Rosetta. FEX, GPTK and MetalFX options are intentionally unavailable.")
+            } else if fex {
                 HStack(spacing: 8) {
                     rendererButton("VKD3D-Proton", identifier: "fex-vkd3d")
                     rendererButton("Mullion", identifier: "fex-mullion")
@@ -77,22 +114,24 @@ struct RuntimeSettingsView: View {
                     rendererButton("Mullion", identifier: "dxmt")
                 }
             }
-            LauncherNote(graphicsNote)
-            if !fex && !model.gptk3Installed { GPTKCompatibilityView() }
+            if !model.intelBuild { LauncherNote(graphicsNote) }
+            if !model.intelBuild && !fex && !model.gptk3Installed { GPTKCompatibilityView() }
             LauncherDivider()
-            LauncherDetails(title: rendererName + " settings") {
-                if dungeonsSelected {
-                    dungeonsRendererSettings
-                } else if uwpSelected {
-                    uwpRendererSettings.disabled(fex && !model.uwpFEXAvailable)
-                } else if fex {
-                    fexRendererSettings
-                } else if rosettaMullion {
-                    rosettaMullionSettings
-                } else {
-                    gptkSettings
+            if !model.intelBuild {
+                LauncherDetails(title: rendererName + " settings") {
+                    if dungeonsSelected {
+                        dungeonsRendererSettings
+                    } else if uwpSelected {
+                        uwpRendererSettings.disabled(fex && !model.uwpFEXAvailable)
+                    } else if fex {
+                        fexRendererSettings
+                    } else if rosettaMullion {
+                        rosettaMullionSettings
+                    } else {
+                        gptkSettings
+                    }
+                    LauncherToggle(title: "Metal performance HUD", detail: "Show Apple’s performance overlay while playing.", isOn: $model.metalHUD)
                 }
-                LauncherToggle(title: "Metal performance HUD", detail: "Show Apple’s performance overlay while playing.", isOn: $model.metalHUD)
             }
             if !dungeonsSelected {
             LauncherDivider()

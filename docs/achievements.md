@@ -19,8 +19,9 @@ real Microsoft sign-in only, tokens never logged, and cheats/add-ons keep achiev
   `0000000040159362`, SCID `4fc10100-5f7a-4470-899b-280835760c07`. Blockintosh signs in with
   `0000000048183522` (the Android client), so the game's Xbox tokens are Android-title tokens.
   BedrockOnLinux's patch 0003 (already in our build) uses a user-only token for the
-  achievements *read* path so the in-game list loads. Crediting events to the Windows title
-  is believed to need Windows-title tokens; that is unverified.
+  achievements *read* path so the in-game list loads. The initial hypothesis was that event
+  uploads needed Windows-title tokens; the independent ticket path below handles that without
+  changing the game's normal sign-in.
 
 ## Done
 
@@ -64,7 +65,8 @@ keeps the Microsoft account fields, and refuses on an XUID mismatch or any refus
 **Default in 0.7.0** with unified sign-in (`BOM_XBOX_TITLE=android` keeps the old title):
 - If Microsoft refuses Windows-title tokens at launch, that launch plays on the whole previous
   (Android-title) set, says so in the launch log, and is never marked Windows-title; nothing is
-  mixed. A future event uploader must refuse any session without `xbox_title windows-896928775`.
+  mixed. Achievement tickets are minted separately for the selected Xbox account and do not
+  depend on this game-token fallback.
 - `patches/gdk/0007-windows-title-session.patch`: a Windows-title session never mints Android-title
   SISU tokens inside Wine. When a cached token runs out it rereads the pre-auth file; an unknown
   relying party gets the title-less user token, as before.
@@ -81,14 +83,22 @@ Live results, main account:
 - 13 events recorded (`PlayerTravelled` x6, `BlockBroken` x2, `ItemAcquired` x2, `PlayerTeleported`,
   `AwardAchievement` x2, both ID 40). Nothing uploaded.
 
-## Uploader (2026-11-27, not yet sent live)
+## Uploader (2026-11-27)
 
 `scripts/launcher_xbox_events.py`, behind **Accounts → Xbox achievements (experimental)**, per
-profile, off by default, unified sign-in only. It sends only sessions that were Minecraft for
-Windows from launch and opted in (marked eligible at launch), only the signed-in user's events,
-exactly as recorded, in order; its position in the file advances only after the collector answers
-200, so nothing accepted is resent, and failures retry later as XSAPI does. It uploads during play
-and once more after the game exits. `BOM_XBOX_EVENTS_DRY_RUN=1` builds requests without sending.
+profile, off by default. When opted in, the launch refreshes the selected Xbox account's event
+tickets independently from Microsoft Store sign-in. Upload starts only for an online session with
+a verified Xbox XUID, and the uploader refuses events for any other XUID. It sends only the game's
+own events, exactly as recorded, in order; its position in the file advances only after the
+collector answers 200, so nothing accepted is resent, and failures retry later as XSAPI does. It
+uploads during play and once more after the game exits. `BOM_XBOX_EVENTS_DRY_RUN=1` builds requests
+without sending.
+
+For the separate Store/Xbox sign-in flow, opting in requests event tickets through SISU with the
+selected Xbox account's Microsoft access token and the Windows-title AppId. Ticket XUIDs are
+validated before caching, and the uploader checks each event batch against the selected account.
+This keeps Store-based Windows-title token preparation independent. Live acceptance with different
+Store and Xbox identities still needs confirmation.
 
 Format by source:
 - XSAPI (Microsoft, MIT; `events_service_xsapi`, `event.cpp`, `event_upload_payload.cpp`):
@@ -96,7 +106,9 @@ Format by source:
   `Microsoft.XboxLive.T896928775.<name>`, `Microsoft.XboxLive.InGame` base data (name, SCID,
   title id, user id, properties, measurements), a device ticket for the vortex endpoint
   (`http://vortex.microsoft.com`) and a user ticket for the events endpoint
-  (`http://events.xboxlive.com`). Both are minted as Minecraft for Windows (`event_tickets`).
+  (`http://events.xboxlive.com`). Both are minted from the Xbox account's Microsoft access token
+  using SISU's Minecraft for Windows AppId (`0000000040159362`), then checked against the selected
+  account's XUID; Store credentials are not used for these tickets.
 - 1DS (Microsoft, Apache-2.0; `HttpRequestEncoder.cpp`): device ticket in an AuthXToken header;
   user tickets as `"<id>"="x:XBL3.0 x=<uhs>;<token>"`.
 - BedrockOnLinux `bol/gameevents.py` (MIT, reverse-engineered): the CS 2.1 envelope, `X-` header
@@ -123,15 +135,10 @@ events the game marks `Cheevos: 0` and unlock nothing), a long session, and Rose
 
 ## Next, in order
 
-1. **Capture a new achievement** (one not yet earned) to see its `AwardAchievement` alongside the
-   gameplay events that lead to it.
-2. **Windows reference capture** with a throwaway account on a real Windows PC: what Gaming
-   Services uploads for the same action (endpoint, headers, batch format, relying parties).
-   Without a match, upload stays unbuilt (handoff rule: ship without it rather than guess).
-3. **Windows-title tokens**: mint a SISU title token for MSAAppId `0000000040159362`, if Microsoft
-   accepts it for this device, used only for the event upload so sign-in/crossplay are unchanged.
-4. **Uploader**, off by default, behind a clear setting that says what is sent, sending only
-   recorded events once each; throwaway account until every acceptance check in the handoff passes.
+1. **Separate identities:** verify event acceptance and a new achievement with Store and Xbox
+   signed into different Microsoft accounts.
+2. **Cheats-on world:** confirm the game reports `Cheevos: 0` and Xbox grants nothing.
+3. **Long session and Rosetta:** verify ticket expiry handling and the alternate runtime.
 
 Reference only (not used): BedrockOnLinux's uploader posts XSAPI's CLL format to
 `vortex.data.microsoft.com/collect/v1` with tickets for `http://vortex.microsoft.com` and

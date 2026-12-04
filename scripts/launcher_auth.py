@@ -1,4 +1,4 @@
-"""Experimental Blockintosh account broker; never falls back to Xodus auth.
+"""Blockintosh Microsoft account broker; never falls back to Xodus auth.
 
 The forked Store engine sees only an in-memory Store snapshot on private pipes.
 Only BlockintoshAuth touches the new Keychain service. Legacy credentials are
@@ -49,6 +49,15 @@ def store_failure(lines):
 
 def enabled():
     return PACKAGED_UNIFIED_AUTH or os.environ.get('BOM_UNIFIED_AUTH') == '1'
+
+
+def unified_sign_in_enabled(environ=None):
+    if not enabled():
+        return False
+    mode = (os.environ if environ is None else environ).get('BOM_SIGN_IN_MODE', 'unified')
+    if mode not in ('unified', 'separate'):
+        raise RuntimeError('Invalid Microsoft sign-in mode.')
+    return mode == 'unified'
 
 
 def core_path():
@@ -106,14 +115,44 @@ def valid_store(value, complete=False):
     return len(json.dumps(value).encode()) <= LIMIT
 
 
-def checked_vault(value):
-    if (not isinstance(value, dict) or value.get('version') != 1
-            or not valid_store(value.get('store'), complete=True)
-            or not isinstance(value.get('xuid'), str) or not re.fullmatch(r'[0-9]{1,20}', value['xuid'])
-            or not isinstance(value.get('xboxRefresh'), str) or not 0 < len(value['xboxRefresh']) < 32768
-            or '\0' in value['xboxRefresh']):
-        raise RuntimeError('Sign in again in Accounts. Blockintosh now uses one Microsoft sign-in for Xbox and the Store.')
+def checked_vault(value, *, require_store=False, require_xbox=False):
+    if not isinstance(value, dict) or value.get('version') != 1:
+        raise RuntimeError('Saved Microsoft credentials could not be read. Sign in again in Accounts.')
+    store = value.get('store')
+    refresh = value.get('xboxRefresh')
+    xuid = value.get('xuid')
+    valid_xbox = isinstance(refresh, str) and 0 < len(refresh) < 32768 and '\0' not in refresh
+    if (store is not None and not valid_store(store, complete=True)
+            or refresh is not None and not valid_xbox
+            or xuid is not None and (not isinstance(xuid, str) or not re.fullmatch(r'[0-9]{1,20}', xuid))
+            or store is None and refresh is None
+            or require_store and store is None
+            or require_xbox and not valid_xbox):
+        raise RuntimeError('Saved Microsoft credentials could not be read. Sign in again in Accounts.')
     return value
+
+
+def stored_vault(scope):
+    value = vault('read', scope).get('value')
+    return checked_vault(value) if value is not None else {'version': 1}
+
+
+def save_store(scope, store):
+    if not valid_store(store, complete=True):
+        raise RuntimeError('Microsoft Store sign-in did not return valid credentials.')
+    value = stored_vault(scope)
+    value['store'] = store
+    vault('write', scope, checked_vault(value, require_store=True))
+
+
+def save_xbox(scope, refresh, xuid):
+    value = stored_vault(scope)
+    value['xboxRefresh'] = refresh
+    if isinstance(xuid, str) and re.fullmatch(r'[0-9]{1,20}', xuid):
+        value['xuid'] = xuid
+    else:
+        value.pop('xuid', None)
+    vault('write', scope, checked_vault(value, require_xbox=True))
 
 
 def capabilities(engine=None):
@@ -297,6 +336,18 @@ def sign_in_store(seed=None):
         raise RuntimeError('Microsoft could not finish the combined Store and Xbox sign-in. Try again in the Microsoft window.') from None
     if not valid_store(store, complete=True): raise RuntimeError('Microsoft Store sign-in did not complete.')
     return store, link['code'], verifier, link.get('interactive') is True
+
+
+def sign_in_store_only(scope, emit=lambda _event: None):
+    """Sign the selected profile into the Store without authorizing Xbox."""
+    capabilities()
+    emit({'type': 'progress', 'message': 'Opening Microsoft Store sign-in…'})
+    store, _ = run_engine(['login'], device_seed(), capture=True, timeout=900)
+    if not valid_store(store, complete=True):
+        raise RuntimeError('Microsoft Store sign-in did not complete.')
+    save_store(scope, store)
+    save_device(store)
+    emit({'type': 'ready', 'message': 'Microsoft Store account saved independently of Xbox.'})
 
 
 def store_identity(store):
@@ -503,8 +554,9 @@ class WindowsTitleRenewal:
     """
     INTERVAL = 1800
 
-    def __init__(self, identifier, path, emit=print, renew=None):
+    def __init__(self, identifier, path, emit=print, renew=None, store_scope=None):
         self.identifier, self.path, self.emit = identifier, Path(path), emit
+        self.store_scope = store_scope
         self._renew = renew or self.renew_once
         self._stop = threading.Event()
         self._thread = None
@@ -516,7 +568,8 @@ class WindowsTitleRenewal:
         if not windows_title_session(current):
             return False
         title = xbox_title_for(current.get('xbox_title_id', WINDOWS_TITLE_ID))
-        updated = windows_title_preauth(current, windows_title_tokens(self.identifier, title=title))
+        updated = windows_title_preauth(current, windows_title_tokens(
+            self.identifier, title=title, store_scope=self.store_scope))
         return preauth._store_online_preauth(self.path, updated, expected_epoch=current.get('_account_epoch'))
 
     def _run(self):
@@ -542,8 +595,8 @@ class WindowsTitleRenewal:
             self._thread.join(timeout=5)
 
 
-def windows_title_tokens(identifier, relying_parties=None, title='minecraft'):
-    """Mint Windows-title Xbox tokens from the account's Store sign-in.
+def windows_title_tokens(identifier, relying_parties=None, title='minecraft', store_scope=None):
+    """Mint Windows-title Xbox tokens from the selected profile's Store sign-in.
 
     The engine asks the Live token broker for the Store device and a silent
     user ticket for Minecraft for Windows, authorizes with SISU as a Win32
@@ -551,8 +604,8 @@ def windows_title_tokens(identifier, relying_parties=None, title='minecraft'):
     credentials go back to the vault. The result holds secrets; never log it.
     """
     import launcher_accounts as accounts
-    scope = accounts.find_account(identifier)['storeScope']
-    account = checked_vault(vault('read', scope).get('value'))
+    scope = store_scope or accounts.find_account(identifier)['storeScope']
+    account = checked_vault(vault('read', scope).get('value'), require_store=True)
     arguments = ['xbox-title'] + [part for rp in (relying_parties or TITLE_RELYING_PARTIES[title].values())
                                   for part in ('--relying-party', rp)]
     client_id, title_id, name = XBOX_TITLES[title]
@@ -560,7 +613,7 @@ def windows_title_tokens(identifier, relying_parties=None, title='minecraft'):
     environment = {} if title == 'minecraft' else {'BLOCKINTOSH_XBOX_TITLE': client_id + ':' + str(title_id)}
     store, raw = run_engine(arguments, account['store'], capture=True, timeout=180, environment=environment)
     account['store'] = store
-    vault('write', scope, checked_vault(account))
+    vault('write', scope, checked_vault(account, require_store=True))
     try:
         result = json.loads(raw)
         if (result.get('protocol') != 1 or result.get('titleId') != title_id
@@ -576,7 +629,7 @@ def windows_title_tokens(identifier, relying_parties=None, title='minecraft'):
 STORE_PRODUCT = re.compile(r'[A-Z0-9]{12}')
 
 
-def license_token(identifier, parent, products, custom=''):
+def license_token(identifier, parent, products, custom='', store_scope=None):
     """A Microsoft Store licence token for a running game (XStoreQueryLicenseTokenAsync): which of products the
     account is entitled to, tied to the game's custom string. The engine asks licensing.mp.microsoft.com with the
     account's Store sign-in; Microsoft decides what it lists. The result is a credential; never log it."""
@@ -587,14 +640,14 @@ def license_token(identifier, parent, products, custom=''):
             or not all(STORE_PRODUCT.fullmatch(product) for product in products)
             or not isinstance(custom, str) or len(custom.encode()) > 1024):
         raise RuntimeError('The game asked for a licence token Blockintosh cannot request.')
-    scope = accounts.find_account(identifier)['storeScope']
-    account = checked_vault(vault('read', scope).get('value'))
+    scope = store_scope or accounts.find_account(identifier)['storeScope']
+    account = checked_vault(vault('read', scope).get('value'), require_store=True)
     arguments = ['license-token', '--parent', parent, '--custom', custom]
     for product in products:
         arguments += ['--product', product]
     store, raw = run_engine(arguments, account['store'], capture=True, timeout=60)
     account['store'] = store
-    vault('write', scope, checked_vault(account))
+    vault('write', scope, checked_vault(account, require_store=True))
     try:
         result = json.loads(raw)
         value = result['licenseToken']
@@ -606,20 +659,35 @@ def license_token(identifier, parent, products, custom=''):
 
 
 def event_tickets(identifier):
-    """The Minecraft for Windows tickets the event collector takes: (uhs, token, expiry epoch)."""
-    import launcher_xbox_events as events
+    """Return event tickets minted for this Xbox account, independent of Store sign-in."""
+    import launcher_accounts as accounts
+    import launcher_xbox as xbox
     import xbox_preauth as preauth
-    result = windows_title_tokens(identifier, [events.DEVICE_RELYING_PARTY, events.USER_RELYING_PARTY])
+    xuid = accounts.metadata(identifier).get('xuid')
+    if not xuid:
+        raise RuntimeError('The selected Xbox account has no verified XUID.')
+    device_file = xbox.account_folder(identifier) / 'winegdk-preauth' / 'device.json'
+    payload = preauth._load_online_preauth(device_file)
+    cache = device_file.parent
+    epoch = preauth._account_cache_epoch(cache)
+    if (payload.get('xbl_xuid') != xuid
+            or not preauth._cached_account_matches(payload, epoch)):
+        raise RuntimeError('Xbox event tickets do not match the selected Xbox account. Sign in again.')
+    valid = preauth._validated_event_ticket_fields(
+        payload, min_ttl=300, expected_xuid=xuid)
+    if not valid:
+        raise RuntimeError('Xbox Live has not issued event tickets for this Xbox account yet. Try again.')
     tickets = {}
-    for name, rp in (('device', events.DEVICE_RELYING_PARTY), ('user', events.USER_RELYING_PARTY)):
-        token, expiry, claims = _token_fields(result['secretXsts'].get(rp))
-        if not claims.get('uhs'):
-            raise RuntimeError('Xbox Live did not issue an event ticket.')
-        stamp = preauth._parse_xbox_expiry(expiry)
+    for name in ('device', 'user'):
+        stamp = preauth._parse_xbox_expiry(valid[f'event_{name}_expiry'])
         if stamp.tzinfo is None:
             import datetime
             stamp = stamp.replace(tzinfo=datetime.timezone.utc)
-        tickets[name] = (claims['uhs'], token, stamp.timestamp())
+        tickets[name] = (
+            valid[f'event_{name}_uhs'],
+            valid[f'event_{name}_token'],
+            stamp.timestamp(),
+        )
     return tickets
 
 
@@ -684,15 +752,18 @@ def windows_title_preauth(payload, result):
 
 def xbox_credential(action, identifier, value=None):
     import launcher_accounts as accounts
-    scope = accounts.find_account(identifier)['storeScope']
+    legacy_scope = accounts.find_account(identifier)['storeScope']
     if action == 'delete':
-        vault('delete', scope)
+        vault('xbox-delete', identifier)
+        if legacy_scope != identifier:
+            vault('xbox-delete', legacy_scope)
         return None
-    account = checked_vault(vault('read', scope).get('value'))
-    if action == 'read': return account['xboxRefresh']
+    account = stored_vault(identifier)
+    if not account.get('xboxRefresh') and legacy_scope != identifier:
+        account = stored_vault(legacy_scope)
+    if action == 'read': return account.get('xboxRefresh')
     if action == 'write':
-        account['xboxRefresh'] = value
-        vault('write', scope, checked_vault(account))
+        save_xbox(identifier, value, accounts.metadata(identifier).get('xuid'))
         return None
     raise RuntimeError('Invalid account credential operation.')
 
@@ -710,10 +781,9 @@ def core_main():
         if arguments[0] not in ('streaming', 'download', 'run', 'extract', 'license'):
             raise RuntimeError('Use unified Microsoft sign-in in Accounts before running Store operations.')
         scope = os.environ.get('BOM_AUTH_SCOPE')
-        account = checked_vault(vault('read', scope).get('value'))
+        account = checked_vault(vault('read', scope).get('value'), require_store=True)
         updated, _ = run_engine(arguments, account['store'])
-        account['store'] = updated
-        vault('write', scope, checked_vault(account))
+        save_store(scope, updated)
         save_device(updated)
         return 0
     except GameExited as exited:

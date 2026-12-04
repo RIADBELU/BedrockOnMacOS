@@ -1,4 +1,6 @@
-cryptography==50.0.2
+# Newer cryptography releases no longer publish macOS x86_64 wheels.
+cryptography==50.0.2; platform_machine != "x86_64"
+cryptography==48.0.1; platform_machine == "x86_64"
 cffi==2.1.1
 pycparser==3.0
 websocket-client==1.9.0

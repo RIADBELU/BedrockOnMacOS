@@ -29,7 +29,7 @@ struct BuildsPage: View {
                         HStack(spacing: 6) {
                             LauncherChoice(title: "RELEASE", selected: model.edition == "release") { setEdition("release") }
                             LauncherChoice(title: "PREVIEW", selected: model.edition == "preview") { setEdition("preview") }
-                            if LauncherRelease.isUWPPrototype || model.uwpExperimental {
+                            if !model.intelBuild && (LauncherRelease.isUWPPrototype || model.uwpExperimental) {
                                 LauncherChoice(title: "WIN 10", selected: model.edition == "uwp") { setEdition("uwp") }
                             }
                         }.disabled(!model.canOperate)
@@ -47,7 +47,9 @@ struct BuildsPage: View {
                                 .buttonStyle(MintButtonStyle()).disabled(!model.canOperate)
                         }
                         if model.edition == "uwp" {
-                            LauncherNote("Windows 10 Edition (UWP) builds are experimental. They come from Windows Update after Microsoft confirms your Store account owns Minecraft for Windows, and run on Rosetta with GPTK or Mullion" + (model.uwpFEXAvailable ? ", or on FEX with Mullion" : "") + ". Profiles with an Xbox account sign in to Xbox in the game; online features are still limited. The game is told it is licensed only when Microsoft issues your Store account a licence at launch.")
+                            LauncherNote(model.intelBuild
+                                ? "Windows 10 Edition builds are not supported in the Intel x86_64 build."
+                                : "Windows 10 Edition (UWP) builds are experimental. They come from Windows Update after Microsoft confirms your Store account owns Minecraft for Windows, and run on Rosetta with GPTK or Mullion" + (model.uwpFEXAvailable ? ", or on FEX with Mullion" : "") + ". Profiles with an Xbox account sign in to Xbox in the game; online features are still limited. The game is told it is licensed only when Microsoft issues your Store account a licence at launch.")
                         }
                         LauncherDetails(title: "About installation") {
                             LauncherNote("Builds install beside the ones you have; nothing is replaced. Select one for a profile in Play or Profiles. Downloads require your Microsoft Store account and Minecraft license. The selected profile’s runtime is prepared automatically.")
@@ -165,9 +167,20 @@ struct SettingsPage: View {
                     }
                     LauncherPanel(title: "APP & STORAGE") {
                         LauncherDetail(title: "Version", value: LauncherRelease.label)
+                        if LauncherRelease.hasUnifiedAuthEngine {
+                            LauncherDivider()
+                            LauncherToggle(title: "One sign-in for Store + Xbox",
+                                           detail: model.unifiedSignInEnabled
+                                               ? "Use the same Microsoft account for Store licensing and Xbox online play. Applies to your next sign-in."
+                                               : "Sign in to Store and Xbox separately. Applies to your next sign-in.",
+                                           isOn: Binding(get: { model.unifiedSignInEnabled },
+                                                         set: { model.unifiedSignInEnabled = $0 }))
+                                .disabled(!model.canOperate)
+                        }
                         LauncherToggle(title: "Classic launcher", detail: "Blockintosh’s earlier look: icon rails, rounded panels, light or dark appearance and your desktop wallpaper behind the window. Off, the launcher uses the Minecraft Launcher layout with themes and Liquid Glass.", isOn: $classic)
                         LauncherDivider()
-                        LauncherAction(title: "Sign-in & Rosetta setup", symbol: "person.badge.key") { model.onboardingPresented = true }
+                        LauncherAction(title: "Sign-in & runtime setup",
+                                       symbol: "person.badge.key") { model.onboardingPresented = true }
                             .disabled(!model.canOperate || model.directLaunch)
                         LauncherAction(title: "Open content folder", symbol: "folder") { if let path = model.contentPath { model.reveal(path) } }
                             .disabled(model.contentPath == nil)
@@ -293,7 +306,10 @@ struct ActivityPage: View {
                         LauncherDetail(title: "Account", value: model.effectiveAccountName)
                         LauncherDetails(title: "Session details") {
                             LauncherNote("Complete launch output is saved to disk. Open launch logs to share the .log and matching .events.jsonl files when reporting a crash. Clear only clears this view.")
-                            LauncherNote(model.engine == LauncherModel.fexEngineID ? "Blockintosh Wine 6.0 · Wine 11.22 · FEX" : "Blockintosh Wine 6.0 · Wine 11.22 · Rosetta")
+                            LauncherNote(model.engine == LauncherModel.fexEngineID
+                                ? "Blockintosh Wine 6.0 · Wine 11.22 · FEX"
+                                : model.intelBuild ? "Blockintosh Wine 6.0 · Wine 11.22 · x86_64 runtime"
+                                : "Blockintosh Wine 6.0 · Wine 11.22 · Rosetta")
                             LauncherNote("Close Minecraft from its game window. Keep Blockintosh open until the RAM disk is released.")
                         }
                     }

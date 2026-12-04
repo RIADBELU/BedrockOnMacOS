@@ -53,6 +53,18 @@ class RequirementsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'macOS 15.0.*Mullion'):
                     requirements.require_game_macos('dxmt')
 
+    def test_intel_renderers_use_the_native_wine_minimum(self):
+        for backend, renderer in (('intel-dxvk', 'DXVK'), ('intel-vkd3d', 'VKD3D-Proton')):
+            for version in ('15.0', '15.4', '26.3'):
+                with self.subTest(backend=backend, version=version), \
+                        patch.object(requirements.platform, 'mac_ver', return_value=(version, (), '')):
+                    requirements.require_game_macos(backend)
+            for version in ('14.7', ''):
+                with self.subTest(backend=backend, version=version), \
+                        patch.object(requirements.platform, 'mac_ver', return_value=(version, (), '')):
+                    with self.assertRaisesRegex(RuntimeError, 'macOS 15.0.*' + renderer):
+                        requirements.require_game_macos(backend)
+
     def test_rosetta_execution_probe_succeeds(self):
         with patch.object(requirements.subprocess, 'run', return_value=SimpleNamespace(returncode=0)):
             requirements.require_rosetta()

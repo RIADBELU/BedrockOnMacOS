@@ -8,6 +8,8 @@
     "d3dmetal-gptk3": "15.4",
     "dxmt": "15.0",
     "fex-vkd3d": "15.0",
-    "fex-mullion": "15.0"
+    "fex-mullion": "15.0",
+    "intel-dxvk": "15.0",
+    "intel-vkd3d": "15.0"
   }
 }

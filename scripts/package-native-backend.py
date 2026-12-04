@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import re
 from pathlib import Path
 import shutil
@@ -16,6 +17,7 @@ import sys
 import tarfile
 from launcher_paths import ENGINE_VERSION, ENGINE_LOCK, DIAGNOSTIC
 from build_runtime import prune_optional_game_shims, stage_fex_runtime
+import launcher_graphics
 
 ROOT = Path(__file__).resolve().parents[1]
 MACHO = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf',
@@ -48,11 +50,31 @@ def minimum_os_for(binary, folder, minimum_os, game_minimum_os=None):
     return minimum_os
 
 
-def package_python_libraries(destination):
+def is_bundle_executable(binary):
+    binary = binary.resolve()
+    for bundle in binary.parents:
+        if bundle.suffix == '.app':
+            info = bundle / 'Contents/Info.plist'
+            executable_folder = bundle / 'Contents/MacOS'
+        elif bundle.suffix == '.framework':
+            info = bundle / 'Resources/Info.plist'
+            executable_folder = bundle / 'Versions/Current'
+        else:
+            continue
+        if info.is_file():
+            executable = plistlib.loads(info.read_bytes()).get('CFBundleExecutable')
+            if isinstance(executable, str) and (executable_folder / executable).resolve() == binary:
+                return True
+    return False
+
+
+def package_python_libraries(destination, architecture='arm64'):
     """Use pinned macOS 15 bottles without changing the build machine's libraries."""
     libraries = {}
     records = json.loads((ROOT / 'sources.lock.json').read_text())['launcher_native_libraries']
     for record in records:
+        if record.get('architecture', 'arm64') != architecture:
+            continue
         source = ROOT / 'artifacts' / record['archive']
         if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != record['sha256']:
             raise RuntimeError('Download the pinned launcher library archive to ' + str(source) + ': ' + record['url'])
@@ -113,7 +135,9 @@ def relocate_libraries(folder, mappings, minimum_os=None, game_minimum_os=None, 
         # Remove absolute dylib identities as well as absolute load commands.
         identity = run(['/usr/bin/otool', '-D', binary], capture_output=True, text=True).stdout.splitlines()[1:]
         if identity and (identity[0].startswith('/') or binary in (python_libraries or {}).values()):
-            changes += ['-id', '@loader_path/' + binary.name]
+            header = run(['/usr/bin/otool', '-hv', binary], capture_output=True, text=True).stdout
+            if re.search(r'\bMH_DYLIB\b', header):
+                changes += ['-id', '@loader_path/' + binary.name]
         commands = run(['/usr/bin/otool', '-l', binary], capture_output=True, text=True).stdout.splitlines()
         required_minimum = minimum_os_for(binary, folder, minimum_os, game_minimum_os)
         if required_minimum:
@@ -128,7 +152,8 @@ def relocate_libraries(folder, mappings, minimum_os=None, game_minimum_os=None, 
                     changes += ['-delete_rpath', value]
         if changes:
             run(['/usr/bin/install_name_tool', *changes, binary], capture_output=True)
-        run(['/usr/bin/codesign', '--force', '--sign', '-', binary], capture_output=True)
+        if not is_bundle_executable(binary):
+            run(['/usr/bin/codesign', '--force', '--sign', '-', binary], capture_output=True)
     return processed
 
 
@@ -180,9 +205,9 @@ def verify_runtime_inputs(runtime_source, lock=None):
                 raise RuntimeError('Pinned runtime input is missing or changed: ' + str(source))
 
 
-def verify_launcher_features(xodus, native_helper):
-    if b'BOM_XODUS_PACKAGE_PRODUCT' not in Path(xodus).read_bytes():
-        raise RuntimeError('Xodus is missing Minecraft bundle selection. Rebuild with scripts/build-xodus.py before packaging 0.6.6.')
+def verify_launcher_features(engine, native_helper):
+    if b'BOM_XODUS_PACKAGE_PRODUCT' not in Path(engine).read_bytes():
+        raise RuntimeError('The Blockintosh engine is missing Minecraft bundle selection. Rebuild it with scripts/build-unified-auth.py.')
     if b'bom_command_shortcut_event' not in Path(native_helper).read_bytes():
         raise RuntimeError('The native helper is missing Command editing shortcuts. Rebuild with scripts/build-metal-frame-pacing.py before packaging 0.6.6.')
 
@@ -196,14 +221,58 @@ def python_site_packages(details):
     raise RuntimeError('The selected build Python has no accessible site-packages directory. Recreate its environment before packaging.')
 
 
-def package(destination, runtime_source, python_source):
+def architecture_command(architecture, command):
+    prefix = ['/usr/bin/arch', '-' + architecture] if architecture == 'x86_64' else []
+    return [*prefix, *map(str, command)]
+
+
+def require_architecture(binary, architecture):
+    result = run(['/usr/bin/lipo', '-archs', binary], capture_output=True, text=True)
+    if architecture not in result.stdout.split():
+        raise RuntimeError(str(binary) + ' does not contain the required ' + architecture + ' architecture.')
+
+
+def verify_intel_graphics_payload(engine):
+    engine = Path(engine)
+    dxvk = engine / 'share/metalsharp/vkd3d/dxvk/x86_64-windows'
+    vkd3d = engine / 'share/metalsharp/vkd3d/vkd3d-proton/x86_64-windows'
+    vulkan = engine / 'lib/wine/x86_64-unix/libvulkan.1.dylib'
+    icd = engine / 'lib/moltenvk-vkmt/MoltenVK_icd.json'
+    required = [*(dxvk / name for name in ('d3d11.dll', 'd3d10core.dll', 'dxgi.dll')),
+                *(vkd3d / name for name in ('d3d12.dll', 'd3d12core.dll', 'dxgi.dll')),
+                vulkan, icd]
+    missing = [str(path) for path in required if not path.is_file()]
+    if missing:
+        raise RuntimeError('The Intel graphics runtime is incomplete; missing bundled component: ' + missing[0])
+    moltenvk = launcher_graphics.resolve_vulkan_icd_library(icd, engine)
+    if moltenvk is None or not moltenvk.is_file():
+        raise RuntimeError('The Intel MoltenVK ICD does not resolve to a driver inside the bundled runtime.')
+    require_architecture(vulkan.resolve(), 'x86_64')
+    require_architecture(moltenvk, 'x86_64')
+
+
+def package(destination, runtime_source, python_source, architecture='arm64'):
     verify_runtime_inputs(runtime_source)
-    verify_launcher_features(ROOT / 'upstream/xodus/target/release/xodus-cli',
+    auth_products = ROOT / ('artifacts/unified-auth' if architecture == 'arm64'
+                            else 'artifacts/unified-auth-x86_64')
+    if any(not (auth_products / name).is_file()
+           for name in ('BlockintoshAuth', 'blockintosh-engine', 'blockintosh-core')):
+        raise RuntimeError('Build BlockintoshAuth and blockintosh-engine before packaging.')
+    for name in ('BlockintoshAuth', 'blockintosh-engine'):
+        require_architecture(auth_products / name, architecture)
+    verify_launcher_features(auth_products / 'blockintosh-engine',
                              ROOT / 'artifacts/libBlockintoshMetal.dylib')
-    details = json.loads(run([python_source, '-c',
-        'import json,sys,sysconfig,ssl,site; print(json.dumps({"prefix":sys.base_prefix,"version":sysconfig.get_python_version(),"sites":sysconfig.get_path("purelib"),"siteCandidates":site.getsitepackages(),"cert":ssl.get_default_verify_paths().cafile}))'],
+    details = json.loads(run(architecture_command(architecture, [python_source, '-c',
+        'import json,platform,sys,sysconfig,ssl,site; print(json.dumps({"machine":platform.machine(),"prefix":sys.base_prefix,"version":sysconfig.get_python_version(),"sites":sysconfig.get_path("purelib"),"siteCandidates":site.getsitepackages(),"cert":ssl.get_default_verify_paths().cafile}))']),
         capture_output=True, text=True).stdout)
+    if details['machine'].lower() != architecture:
+        raise RuntimeError('The selected Python is running as ' + details['machine'] + '; rebuild its environment for ' + architecture + '.')
     source_sites = python_site_packages(details)
+    for binary in source_sites.rglob('*'):
+        if is_macho(binary):
+            require_architecture(binary, architecture)
+        elif binary.is_symlink() and binary.is_file() and is_macho(binary.resolve()):
+            require_architecture(binary.resolve(), architecture)
     destination = destination.resolve()
     if destination.exists():
         raise RuntimeError('Backend destination already exists; build into a new staging app.')
@@ -245,7 +314,6 @@ def package(destination, runtime_source, python_source):
         shutil.copy2(symbols, destination / 'artifacts/diagnostic-wait-symbols.json')
     shutil.copytree(ROOT / 'patches', destination / 'patches')
     for origin, relative in (
-            (ROOT / 'upstream/xodus/target/release/xodus-cli', 'upstream/xodus/target/release/xodus-cli'),
             (ROOT / 'artifacts/libBlockintoshMetal.dylib', 'artifacts/libBlockintoshMetal.dylib'),
             (ROOT / ('artifacts/gdk-diagnostic-build/xgameruntime.dll' if DIAGNOSTIC else 'artifacts/gdk-build/xgameruntime.dll'), 'artifacts/gdk-build/xgameruntime.dll'),
             (ROOT / 'artifacts/gdk-runtime/xgameruntime.dll.threading', 'artifacts/gdk-runtime/xgameruntime.dll.threading'),
@@ -258,6 +326,14 @@ def package(destination, runtime_source, python_source):
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(origin, target)
+    unified = destination / 'artifacts/unified-auth'
+    unified.mkdir(parents=True, exist_ok=True)
+    for name in ('BlockintoshAuth', 'blockintosh-engine', 'blockintosh-core'):
+        shutil.copy2(auth_products / name, unified / name)
+    (destination / 'upstream/xodus/target/release/xodus-cli').unlink(missing_ok=True)
+    corresponding = destination / 'sources/blockintosh-core'
+    shutil.copytree(auth_products / 'source', corresponding,
+                    ignore=shutil.ignore_patterns('target', '.git', '.DS_Store'))
     shutil.copytree(ROOT / 'artifacts/BlockintoshFilePicker.app', destination / 'artifacts/BlockintoshFilePicker.app', symlinks=True)
     # Windows 10 Edition (UWP) experiment: the DLLs scripts/uwp_cache.py installs, and the pinned Microsoft root
     # certificate Windows Update downloads are checked with (scripts/launcher_uwp.py)
@@ -281,10 +357,12 @@ def package(destination, runtime_source, python_source):
     graphics = destination / 'runtime/downloads/gptk-4.0-3'
     if DIAGNOSTIC:
         shutil.copytree(source_graphics, graphics, symlinks=True)
-    import launcher_metalsharp
-    fex = runtime_source / 'engines' / launcher_metalsharp.DEVELOPMENT_RUNTIME_NAME
-    launcher_metalsharp.require_integration(fex)
-    fex_runtime = destination / 'runtime' / launcher_metalsharp.RUNTIME_NAME
+    fex_runtime = None
+    if architecture == 'arm64':
+        import launcher_metalsharp
+        fex = runtime_source / 'engines' / launcher_metalsharp.DEVELOPMENT_RUNTIME_NAME
+        launcher_metalsharp.require_integration(fex)
+        fex_runtime = destination / 'runtime' / launcher_metalsharp.RUNTIME_NAME
 
     framework_source = Path(details['prefix']).resolve().parents[1]
     if framework_source.name != 'Python.framework':
@@ -293,6 +371,11 @@ def package(destination, runtime_source, python_source):
     shutil.copytree(framework_source, framework, symlinks=True,
                     ignore=shutil.ignore_patterns('site-packages', '__pycache__', 'test', 'tests',
                                                  '_test*', '_tkinter*', 'idlelib', 'tkinter'))
+    # Python's optional Tcl/Tk frameworks ship dangling developer-only aliases.
+    for name in ('Tcl.framework', 'Tk.framework'):
+        private_headers = framework / 'Versions' / details['version'] / 'Frameworks' / name / 'PrivateHeaders'
+        if private_headers.is_symlink() and not private_headers.exists():
+            private_headers.unlink()
     site = framework / 'Versions' / details['version'] / 'lib' / ('python' + details['version']) / 'site-packages'
     shutil.copytree(source_sites, site, symlinks=True,
                     ignore=shutil.ignore_patterns('__pycache__', 'pip', 'pip-*', 'setuptools', 'setuptools-*'))
@@ -311,48 +394,59 @@ def package(destination, runtime_source, python_source):
     if DIAGNOSTIC:
         release.update(build=release['build'] + '.3', diagnosticBuild=True, diagnosticID='freeze3')
         (destination / 'release.json').write_text(json.dumps(release, indent=2) + '\n')
-    python_libraries = package_python_libraries(destination)
+    python_libraries = package_python_libraries(destination, architecture)
     relocate_libraries(destination, mappings, release['minimumMacOS'], release['minimumGameMacOS'], python_libraries)
     # Blockintosh Wine is relocatable and signed (Developer ID, with the provisioning profile FEX's entitlement
     # needs). Copy it whole, keep its signatures and the pinned patched-core digest, and leave its bundles out of
     # the ad-hoc re-signing below, which would drop that profile.
-    stage_fex_runtime(fex, fex_runtime)
+    if architecture == 'arm64':
+        stage_fex_runtime(fex, fex_runtime)
     if not DIAGNOSTIC:
         stage_fex_runtime(source_engine, engine)
+    if architecture == 'x86_64':
+        verify_intel_graphics_payload(engine)
     validate_links(destination)
     nested_bundles = [path for path in destination.rglob('*')
                       if path.is_dir() and not path.is_symlink() and path.suffix in ('.app', '.framework')
-                      and not path.is_relative_to(fex_runtime) and not path.is_relative_to(engine)]
+                      and (fex_runtime is None or not path.is_relative_to(fex_runtime))
+                      and not path.is_relative_to(engine)]
     for nested in sorted(nested_bundles, key=lambda path: len(path.parts), reverse=True):
-        run(['/usr/bin/codesign', '--force', '--sign', '-', nested], capture_output=True)
-    # relocate_libraries ad-hoc signed every Mach-O; restore Xodus's stable Keychain identity.
+        run(['/usr/bin/codesign', '--deep', '--force', '--sign', '-', nested], capture_output=True)
+    # Bundle signing above is ad-hoc; restore the broker's stable Keychain identities.
     from build_signing import sign_keychain_client
-    sign_keychain_client(destination / 'upstream/xodus/target/release/xodus-cli')
+    sign_keychain_client(destination / 'artifacts/unified-auth/BlockintoshAuth')
+    sign_keychain_client(destination / 'artifacts/unified-auth/blockintosh-engine')
     # Hosts pin the final ntdll digest and resolve it relative to their own executable.
     run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', engine,
-         '--output-root', destination / 'artifacts', '--relative-runtime'])
-    from build_runtime import stage_signed_fex_hosts
-    stage_signed_fex_hosts(ROOT / 'artifacts', destination / 'artifacts', fex_runtime,
-                           launcher_metalsharp.DEVELOPMENT_RUNTIME_NAME)
-    # Windows 10 Edition on FEX: its host isn't in the Wine archive either (signed with Wine's profile here when this
-    # Mac has a Developer ID identity, otherwise by sign_release_app.py).
-    run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', fex_runtime, '--architecture', 'arm64',
-         '--uwp-only', '--output-root', destination / 'artifacts', '--relative-runtime'])
-    # Minecraft Dungeons and Dungeons II hosts on both lanes, each once its icon can be compiled
-    for root, architecture in ((engine, 'x86_64'), (fex_runtime, 'arm64')):
-        run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', root, '--architecture', architecture,
+         '--architecture', 'x86_64', '--output-root', destination / 'artifacts', '--relative-runtime'])
+    if architecture == 'arm64':
+        from build_runtime import stage_signed_fex_hosts
+        stage_signed_fex_hosts(ROOT / 'artifacts', destination / 'artifacts', fex_runtime,
+                               launcher_metalsharp.DEVELOPMENT_RUNTIME_NAME)
+        # Windows 10 Edition on FEX: its host isn't in the Wine archive either (signed with Wine's profile here when this
+        # Mac has a Developer ID identity, otherwise by sign_release_app.py).
+        run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', fex_runtime, '--architecture', 'arm64',
+             '--uwp-only', '--output-root', destination / 'artifacts', '--relative-runtime'])
+    # Minecraft Dungeons and Dungeons II hosts on both lanes, each once its icon can be compiled.
+    run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', engine, '--architecture', 'x86_64',
+         '--dungeons', '--output-root', destination / 'artifacts', '--relative-runtime'])
+    if architecture == 'arm64':
+        run([sys.executable, ROOT / 'scripts/build-game-host.py', '--engine-root', fex_runtime, '--architecture', 'arm64',
              '--dungeons', '--output-root', destination / 'artifacts', '--relative-runtime'])
-    (destination / 'bundle.json').write_text(json.dumps({**release, 'engine': ENGINE_VERSION, 'graphics': 'gptk-4.0-3',
-        'pythonVersion': details['version'], 'signingStatus': 'ad-hoc; Developer ID and notarization pending',
+    (destination / 'bundle.json').write_text(json.dumps({**release, 'engine': ENGINE_VERSION,
+        'graphics': 'gptk-4.0-3' if architecture == 'arm64' else 'intel-vkd3d',
+        'unifiedAuth': True, 'unifiedAuthProtocol': 1,
+        'architecture': architecture, 'pythonVersion': details['version'],
+        'signingStatus': 'ad-hoc; Developer ID and notarization pending',
         'redistributionStatus': 'see THIRD_PARTY_NOTICES.md and docs/beta-release.md'}, indent=2) + '\n')
     interpreter = framework / 'Versions/Current/bin/python3'
     environment = dict(os.environ, PYTHONHOME=str(framework / 'Versions/Current'), PYTHONNOUSERSITE='1',
                        SSL_CERT_FILE=str(destination / 'python/cert.pem'), PYTHONDONTWRITEBYTECODE='1')
     environment.pop('PYTHONPATH', None)
-    run([interpreter, '-B', '-c', 'import ssl,ctypes,sqlite3,decimal,lzma,cryptography,cffi,websocket,olefile; '
+    run(architecture_command(architecture, [interpreter, '-B', '-c', 'import ssl,ctypes,sqlite3,decimal,lzma,cryptography,cffi,websocket,olefile; '
          'assert sqlite3.connect(":memory:").execute("select 1").fetchone() == (1,); '
          'assert decimal.Decimal("0.1") + decimal.Decimal("0.2") == decimal.Decimal("0.3"); '
-         'print("Bundled Python dependencies verified")'], env=environment)
+         'print("Bundled Python dependencies verified")']), env=environment)
     # Record final payload hashes, including code signatures, for local auditing.
     inventory = {path.relative_to(destination).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                  for path in sorted(destination.rglob('*')) if path.is_file() and not path.is_symlink()}
@@ -365,5 +459,6 @@ if __name__ == '__main__':
     parser.add_argument('destination', type=Path)
     parser.add_argument('--runtime-source', type=Path, default=ROOT / 'artifacts/runtime')
     parser.add_argument('--python-source', type=Path, default=ROOT / 'artifacts/launcher-python/bin/python3')
+    parser.add_argument('--architecture', choices=('arm64', 'x86_64'), default='arm64')
     args = parser.parse_args()
-    package(args.destination, args.runtime_source, args.python_source)
+    package(args.destination, args.runtime_source, args.python_source, args.architecture)

@@ -2,10 +2,10 @@
 
 macOS records which code may read a Keychain item by that code's designated
 requirement. An ad-hoc signature's requirement is its cdhash, which changes on
-every build, so each update made macOS ask again before xodus-cli (Store
-credentials) or BedrockCredentials (Xbox credentials) could read what they had
-saved. A Developer ID signature's requirement is its identifier plus team, which
-survives rebuilds: after one final "Always Allow", later updates stay silent.
+every build, so each update made macOS ask again before the credential broker
+or BedrockCredentials could read what they had saved. A Developer ID
+signature's requirement is its identifier plus team, which survives rebuilds:
+after one final "Always Allow", later updates stay silent.
 
 Only these two executables use Keychain. The launcher bundle keeps its existing
 signature so Sparkle's update validation is unchanged.
@@ -19,6 +19,8 @@ from pathlib import Path
 # Fixed identifiers: changing one of these re-triggers the Keychain prompt.
 KEYCHAIN_CLIENTS = {
     'xodus-cli': 'dev.bedrockonmacos.xodus',
+    'BlockintoshAuth': 'dev.blockintosh.auth',
+    'blockintosh-engine': 'blockintosh-engine',
     'BedrockCredentials': 'dev.bedrockonmacos.credentials',
 }
 _DEVELOPER_ID = re.compile(r'^\s*\d+\) ([0-9A-F]{40}) "Developer ID Application: [^"]+"', re.M)
@@ -65,7 +67,7 @@ def is_stable(path):
 
 
 def sign_keychain_client(path, *, require_stable=False):
-    """Sign xodus-cli or BedrockCredentials with its fixed identifier and the stable identity."""
+    """Sign a credential client with its fixed identifier and the stable identity."""
     path = Path(path)
     identifier = KEYCHAIN_CLIENTS[path.name]
     signer = identity()
@@ -97,10 +99,7 @@ def profile_certificates(profile):
     import plistlib
     decoded = plistlib.loads(subprocess.run(['/usr/bin/security', 'cms', '-D', '-i', str(profile)],
                                             check=True, capture_output=True).stdout)
-    # A certificate's SHA-1 is how macOS names it (codesign, security -Z): a fingerprint to match against, not a
-    # protection of the certificate, which is public.
-    return {hashlib.sha1(certificate, usedforsecurity=False).hexdigest().upper()
-            for certificate in decoded.get('DeveloperCertificates', [])}
+    return {hashlib.sha1(certificate).hexdigest().upper() for certificate in decoded.get('DeveloperCertificates', [])}
 
 
 def profile_covers(profile, signer, keychain=None):

@@ -6,9 +6,9 @@ import LocalAuthentication
 // accesses Keychain. Requests and secrets travel through private stdin/stdout.
 struct Vault: Codable {
     let version: Int
-    let store: [String: String]
-    let xboxRefresh: String
-    let xuid: String
+    var store: [String: String]?
+    var xboxRefresh: String?
+    var xuid: String?
 }
 // One Store device per Mac and data folder, shared by its accounts the way a
 // Windows PC is one device for all of its users. Only device credentials.
@@ -52,10 +52,13 @@ func validStore(_ store: [String: String], _ keys: Set<String>) -> Bool {
     return true
 }
 func valid(_ vault: Vault) -> Bool {
-    guard vault.version == 1, validStore(vault.store, ["dev_license", "device-tokens", "user-tokens", "user-DA"]),
-          matches(vault.xuid, "^[0-9]{1,20}$"),
-          !vault.xboxRefresh.isEmpty, vault.xboxRefresh.utf8.count < 32768,
-          !vault.xboxRefresh.contains("\0") else { return false }
+    guard vault.version == 1 else { return false }
+    if let store = vault.store,
+       !validStore(store, ["dev_license", "device-tokens", "user-tokens", "user-DA"]) { return false }
+    if let refresh = vault.xboxRefresh,
+       refresh.isEmpty || refresh.utf8.count >= 32768 || refresh.contains("\0") { return false }
+    if let xuid = vault.xuid, !matches(xuid, "^[0-9]{1,20}$") { return false }
+    guard vault.store != nil || vault.xboxRefresh != nil else { return false }
     return true
 }
 func valid(_ device: DeviceVault) -> Bool {
@@ -102,11 +105,18 @@ case "status":
     let context = LAContext()
     context.interactionNotAllowed = true
     query[kSecUseAuthenticationContext as String] = context
-    query[kSecReturnAttributes as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
-    let status = SecItemCopyMatching(query as CFDictionary, nil)
-    output(["saved": status == errSecSuccess,
-            "available": status == errSecSuccess || status == errSecItemNotFound])
+    query[kSecReturnData as String] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound {
+        output(["saved": false, "available": true])
+    } else if status == errSecSuccess, let secret = result as? Data,
+              let value = try? JSONDecoder().decode(Vault.self, from: secret), valid(value) {
+        output(["saved": value.store != nil, "available": true])
+    } else {
+        output(["saved": false, "available": false])
+    }
 case "read":
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -135,6 +145,35 @@ case "delete":
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound
     else { fail("Account credentials could not be removed.") }
+    output([:])
+case "store-delete", "xbox-delete":
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound {
+        output([:])
+        exit(0)
+    }
+    guard status == errSecSuccess, let secret = result as? Data,
+          var value = try? JSONDecoder().decode(Vault.self, from: secret), valid(value)
+    else { fail("Account credentials could not be read.") }
+    if request.action == "store-delete" { value.store = nil } else {
+        value.xboxRefresh = nil
+        value.xuid = nil
+    }
+    var updateQuery = query
+    updateQuery.removeValue(forKey: kSecReturnData as String)
+    updateQuery.removeValue(forKey: kSecMatchLimit as String)
+    if value.store == nil && value.xboxRefresh == nil {
+        let deleted = SecItemDelete(updateQuery as CFDictionary)
+        guard deleted == errSecSuccess || deleted == errSecItemNotFound
+        else { fail("Account credentials could not be removed.") }
+    } else {
+        guard let updated = try? JSONEncoder().encode(value) else { fail("Account credentials could not be encoded.") }
+        let result = SecItemUpdate(updateQuery as CFDictionary, [kSecValueData as String: updated] as CFDictionary)
+        guard result == errSecSuccess else { fail("Account credentials could not be updated.") }
+    }
     output([:])
 default:
     fail("Invalid account action.")

@@ -241,6 +241,7 @@
   "launcher_native_libraries": [
     {
       "archive": "openssl-3.6.2-arm64-sequoia.tar.gz",
+      "architecture": "arm64",
       "url": "https://ghcr.io/v2/homebrew/core/openssl/3/blobs/sha256:2cedb13f5dc6fb1480f3cb4c92dce58d6cfef2a7bfe46026dd4a5f7305d951ac",
       "sha256": "2cedb13f5dc6fb1480f3cb4c92dce58d6cfef2a7bfe46026dd4a5f7305d951ac",
       "bottle": "3.6.2.arm64_sequoia",
@@ -254,6 +255,7 @@
     },
     {
       "archive": "xz-5.8.4-arm64-sequoia.tar.gz",
+      "architecture": "arm64",
       "url": "https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:c2724c0db0398134694b8366d30d14f4de376115fb54c559c331d5fd0474af76",
       "sha256": "c2724c0db0398134694b8366d30d14f4de376115fb54c559c331d5fd0474af76",
       "bottle": "5.8.4.arm64_sequoia",
@@ -268,6 +270,7 @@
     },
     {
       "archive": "sqlite-3.54.1-arm64-sequoia.tar.gz",
+      "architecture": "arm64",
       "url": "https://ghcr.io/v2/homebrew/core/sqlite/blobs/sha256:38bdb30f8e13a07cdcd86233de9ab4d8db29f2b81cb08c15c202ecea6835ab2f",
       "sha256": "38bdb30f8e13a07cdcd86233de9ab4d8db29f2b81cb08c15c202ecea6835ab2f",
       "bottle": "3.54.1.arm64_sequoia",
@@ -280,6 +283,7 @@
     },
     {
       "archive": "mpdecimal-4.0.1-arm64-sequoia.tar.gz",
+      "architecture": "arm64",
       "url": "https://ghcr.io/v2/homebrew/core/mpdecimal/blobs/sha256:9e2dc44e47e91465c3cefa8969baa6af53a1ec339eda8443b18a30786147203e",
       "sha256": "9e2dc44e47e91465c3cefa8969baa6af53a1ec339eda8443b18a30786147203e",
       "bottle": "4.0.1.arm64_sequoia",

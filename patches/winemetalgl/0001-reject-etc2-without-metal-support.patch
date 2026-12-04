@@ -1,0 +1,104 @@
+--- a/src/core/metal/device.h
++++ b/src/core/metal/device.h
+@@ -11,6 +11,7 @@
+ struct DeviceCaps {
+     bool bcTextures = false;            // BC1-7 (S3TC, RGTC, BPTC); without it they are decoded on upload
+     bool astcTextures = false;          // ASTC LDR (Apple GPUs)
++    bool etc2Textures = false;          // ETC2/EAC (Apple GPUs); unsupported formats are refused
+     bool bcAsAstc = true;               // without bcTextures: S3TC kept as ASTC (WINEMETALGL_BC_TEXTURES=rgba: as RGBA8)
+     int bcAstcDifference = 3;            // how far (of 255) BC2 and BC3 kept as ASTC may be off (WINEMETALGL_BC_ASTC_DIFFERENCE)
+     bool depth24Stencil8 = false;       // never on Apple GPUs; emulated with D32F_S8
+--- a/src/core/metal/device.mm
++++ b/src/core/metal/device.mm
+@@ -25,6 +25,8 @@
+     std::strncpy(name_, device_.name.UTF8String, sizeof(name_) - 1);
+     caps_.bcTextures = device_.supportsBCTextureCompression;
+     caps_.astcTextures = [device_ supportsFamily:MTLGPUFamilyApple2];
++    caps_.etc2Textures = [device_ supportsFamily:MTLGPUFamilyApple1];
++    if (const char* v = std::getenv("WINEMETALGL_ETC2_TEXTURES"); v && v[0] == '0') caps_.etc2Textures = false;
+     if (const char* v = std::getenv("WINEMETALGL_BC_TEXTURES"); v && (v[0] == '0' || !std::strcmp(v, "rgba"))) {
+         // As on a GPU without BC: S3TC and RGTC are decoded or transcoded on
+         // upload ("rgba": BC1 decoded too, not kept as ASTC).
+--- a/src/core/metal/pixel_format.mm
++++ b/src/core/metal/pixel_format.mm
+@@ -15,6 +15,8 @@
+ 
+ MTLPixelFormat mtlPixelFormat(Storage storage) {
+     storage = decodedStorage(storage);
++    if (storage >= Storage::ETC2_RGB8 && storage <= Storage::EAC_RG11Snorm && !Device::get().caps().etc2Textures)
++        return MTLPixelFormatInvalid;
+     switch (storage) {
+     case Storage::R8Unorm: return MTLPixelFormatR8Unorm;
+     case Storage::R8Snorm: return MTLPixelFormatR8Snorm;
+--- a/src/core/api/texture.mm
++++ b/src/core/api/texture.mm
+@@ -439,7 +439,8 @@
+     // KHR_texture_compression_astc_ldr: OpenGL ES contexts.
+     if (storageIsAstc(info->storage)) return ctx.isEs() && Device::get().caps().astcTextures;
+     if (info->storage >= Storage::ETC2_RGB8 && info->storage <= Storage::EAC_RG11Snorm)
+-        return ctx.version() >= 43 || ctx.hasExtension("GL_ARB_ES3_compatibility");  // native on Apple GPUs
++        return Device::get().caps().etc2Textures &&
++               (ctx.version() >= 43 || ctx.hasExtension("GL_ARB_ES3_compatibility"));
+     // Without BC on the GPU, BC formats are decoded on upload (storedDecoded).
+     // LATC and 3Dc: luminance formats, compatibility profile only.
+     if (info->baseFormat == GL_LUMINANCE || info->baseFormat == GL_LUMINANCE_ALPHA) return ctx.isCompat();
+--- a/src/core/api/get.mm
++++ b/src/core/api/get.mm
+@@ -491,7 +491,7 @@
+         // S3TC: BC textures, or decoded on upload without them.
+         formats = {GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
+                        GL_COMPRESSED_RGBA_S3TC_DXT5_EXT};
+-        if (ctx.version() >= 43)
++        if (ctx.version() >= 43 && caps.etc2Textures)
+             for (int64_t f : {GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2, GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2,
+                               GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2, GL_COMPRESSED_RGBA8_ETC2_EAC,
+                               GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, GL_COMPRESSED_R11_EAC, GL_COMPRESSED_SIGNED_R11_EAC,
+--- a/tests/gpu/gl43_tests.cpp
++++ b/tests/gpu/gl43_tests.cpp
+@@ -504,12 +504,22 @@
+ // Uncompressed data uploaded into BPTC, ETC2 and EAC textures is compressed
+ // by the driver, and glGetTexImage decodes it again (GPU decode).
+ GPU_TEST_VERSION(gpu_gl43_compress_on_upload, 43) {
++    GLint formatCount = 0;
++    glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &formatCount);
++    std::vector<GLint> compressedFormats(static_cast<size_t>(formatCount));
++    if (formatCount) glGetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, compressedFormats.data());
++    const auto listed = [&](GLenum format) {
++        return std::find(compressedFormats.begin(), compressedFormats.end(), static_cast<GLint>(format)) != compressedFormats.end();
++    };
+     struct Case { GLenum internal; GLenum format; int components; };
+     const Case cases[] = {{GL_COMPRESSED_RGBA_BPTC_UNORM, GL_RGBA, 4}, {GL_COMPRESSED_RGB8_ETC2, GL_RGB, 3},
+                           {GL_COMPRESSED_RGBA8_ETC2_EAC, GL_RGBA, 4}, {GL_COMPRESSED_R11_EAC, GL_RED, 1},
+                           {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, GL_RGBA, 4}};
+     const uint8_t solid[4] = {200, 100, 50, 255};
+     for (const Case& c : cases) {
++        if ((c.internal == GL_COMPRESSED_RGB8_ETC2 || c.internal == GL_COMPRESSED_RGBA8_ETC2_EAC ||
++             c.internal == GL_COMPRESSED_R11_EAC) && !listed(c.internal))
++            continue;
+         GLuint tex = 0;
+         glGenTextures(1, &tex);
+         glBindTexture(GL_TEXTURE_2D, tex);
+@@ -529,6 +539,23 @@
+     }
+ }
+ 
++GPU_TEST_VERSION(gpu_gl43_etc2_rejects_unsupported_uploads, 43) {
++    GLint formatCount = 0;
++    glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &formatCount);
++    std::vector<GLint> compressedFormats(static_cast<size_t>(formatCount));
++    if (formatCount) glGetIntegerv(GL_COMPRESSED_TEXTURE_FORMATS, compressedFormats.data());
++    const bool listed = std::find(compressedFormats.begin(), compressedFormats.end(),
++                                  static_cast<GLint>(GL_COMPRESSED_RGB8_ETC2)) != compressedFormats.end();
++    const uint8_t block[8] = {};
++    GLuint tex = 0;
++    glGenTextures(1, &tex);
++    glBindTexture(GL_TEXTURE_2D, tex);
++    glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB8_ETC2, 4, 4, 0, sizeof(block), block);
++    CHECK_EQ(glGetError(), listed ? GL_NO_ERROR : GL_INVALID_ENUM);
++    glDeleteTextures(1, &tex);
++    CHECK_GL();
++}
++
+ // BC6H (signed and unsigned float) from float data, decoded back.
+ GPU_TEST_VERSION(gpu_gl43_compress_bc6h, 43) {
+     for (GLenum internal : {GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT, GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT}) {

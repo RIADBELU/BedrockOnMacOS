@@ -524,17 +524,21 @@ class LauncherTests(unittest.TestCase):
     def test_fresh_profile_setup_runs_before_xbox_preparation_and_is_reused(self):
         prefix = self.path.parent / 'fresh-profile'
         events = []
+        achievement_options = []
         def setup(command, **kwargs):
             events.append('setup')
             self.assertIn('--setup-only', command)
             self.assertEqual(command[command.index('--prefix') + 1], str(prefix.resolve()))
             prefix.mkdir(parents=True)
             (prefix / 'system.reg').write_text('prepared')
-        def prepare(*args):
+        def prepare(*args, achievements=False):
             self.assertTrue((prefix / 'system.reg').is_file())
+            achievement_options.append(achievements)
             events.append('xbox')
             return {}, False
         with patch.object(service, 'DATA', self.path.parent), \
+                patch.object(service.game_events, 'achievements_enabled', return_value=True), \
+                patch.object(service.accounts, 'resolve', return_value='default'), \
                 patch.object(service, 'find_profile', return_value={'prefixes': {'mcsoda-x64': str(prefix)}}), \
                 patch.object(service, 'game_running', return_value=False), \
                 patch.object(service.accounts, 'store_scope', return_value='default'), \
@@ -550,6 +554,7 @@ class LauncherTests(unittest.TestCase):
             service.main()
             service.main()
         self.assertEqual(events, ['setup', 'xbox', 'launch', 'xbox', 'launch'])
+        self.assertEqual(achievement_options, [True, True])
         runtime_setup.assert_called_once()
 
     def test_missing_rosetta_stops_install_before_download_or_account_work(self):

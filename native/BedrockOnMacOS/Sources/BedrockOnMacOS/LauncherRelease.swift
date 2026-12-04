@@ -1,12 +1,11 @@
 import Foundation
 
 enum LauncherRelease {
-    static var isUnifiedAuth: Bool {
+    static var hasUnifiedAuthEngine: Bool {
         Bundle.main.object(forInfoDictionaryKey: "BlockintoshUnifiedAuth") as? Bool == true ||
         ProcessInfo.processInfo.environment["BOM_UNIFIED_AUTH"] == "1"
     }
-    /// A Development app using unified sign-in on the player's normal data folder, as production apps do, instead of a
-    /// source checkout's isolated test folder (scripts/launcher_paths.py).
+    /// A Development app using the broker on the player's normal data folder instead of an isolated test folder.
     static var unifiedAuthSharesData: Bool {
         Bundle.main.object(forInfoDictionaryKey: "BlockintoshUnifiedAuthSharedData") as? Bool == true
     }

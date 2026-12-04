@@ -7,7 +7,6 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -187,7 +186,7 @@ class IndexTests(unittest.TestCase):
         releases[0]['assets'][0]['digest'] = 'sha256:' + 'c' * 64
         fetch, requests = self.github(releases, manifests)
         again = levilamina.build_index(index, fetch=fetch)
-        self.assertFalse(any(urlparse(url).hostname == 'raw.githubusercontent.com' and 'v26.' in url for url in requests))
+        self.assertFalse(any('raw.githubusercontent.com' in url and 'v26.' in url for url in requests))
         self.assertEqual(again['releases'][0]['asset']['sha256'], 'c' * 64)
 
     def test_choosing_upgrading_and_downgrading(self):

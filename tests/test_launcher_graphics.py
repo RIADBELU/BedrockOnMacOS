@@ -14,6 +14,7 @@ import launcher_profiles as profiles
 import launcher_profile_lifecycle as lifecycle
 import launcher_accounts as accounts
 import launcher_service as service
+import launcher_uwp as uwp
 import launcher_runtime_compat as runtime_compat
 import launcher_presence as presence
 import io
@@ -70,7 +71,7 @@ class GraphicsTests(unittest.TestCase):
         self.assertFalse(runtime_compat.enabled())
 
     def test_each_renderer_uses_its_complete_pair_and_clears_inherited_graphics(self):
-        for backend in (b for b in graphics.BACKENDS if b != 'fex-vkd3d'):
+        for backend in (b for b in graphics.BACKENDS if b not in (*graphics.INTEL_BACKENDS, 'fex-vkd3d')):
             plan = graphics.runtime_plan(backend, self.data)
             for name in plan['missing']:
                 if name == 'GPTK 3.0 stable version metadata':
@@ -120,6 +121,87 @@ class GraphicsTests(unittest.TestCase):
             pair = Path(env['WINEDLLPATH']).parent
             self.assertEqual(Path(env['WINE_GPTK_LIBD3DSHARED_PATH']).parent.parent, pair)
             self.assertEqual(pair, gptk3.installed_root() if backend.endswith('gptk3') else self.data / 'downloads/gptk-4.0-3')
+
+    def test_intel_renderers_use_bundled_vulkan_and_never_enable_ray_tracing(self):
+        engine = self.data / 'engines' / graphics.ENGINE_VERSION
+        dxvk = engine / 'share/metalsharp/vkd3d/dxvk/x86_64-windows'
+        vkd3d = engine / 'share/metalsharp/vkd3d/vkd3d-proton/x86_64-windows'
+        vulkan = engine / 'lib/wine/x86_64-unix/libvulkan.1.dylib'
+        icd = engine / 'lib/moltenvk-vkmt/MoltenVK_icd.json'
+        moltenvk = icd.parent / 'libMoltenVK.dylib'
+        for folder, names in ((dxvk, ('d3d11.dll', 'd3d10core.dll', 'dxgi.dll')),
+                              (vkd3d, ('d3d12.dll', 'd3d12core.dll', 'dxgi.dll'))):
+            folder.mkdir(parents=True, exist_ok=True)
+            for name in names:
+                (folder / name).touch()
+        vulkan.parent.mkdir(parents=True, exist_ok=True)
+        vulkan.touch()
+        icd.parent.mkdir(parents=True, exist_ok=True)
+        moltenvk.touch()
+        icd.write_text(json.dumps({'ICD': {'library_path': './libMoltenVK.dylib'}}))
+        with patch.object(graphics, 'is_intel_mac', return_value=True):
+            self.assertEqual(graphics.default_backend(), 'intel-vkd3d')
+            for backend, expected in (
+                    ('intel-vkd3d', ('d3d12.dll', 'd3d12core.dll', 'dxgi.dll')),
+                    ('intel-dxvk', ('d3d11.dll', 'd3d10core.dll', 'dxgi.dll'))):
+                plan = graphics.runtime_plan(backend, self.data)
+                self.assertTrue(plan['available'])
+                self.assertEqual(set(plan['native']), set(expected))
+                self.assertEqual(plan['environment']['WINE_SONAME_LIBVULKAN'], str(vulkan))
+                self.assertEqual(plan['environment']['VK_DRIVER_FILES'], str(icd))
+                self.assertEqual(graphics.resolve_vulkan_icd_library(icd, engine), moltenvk.resolve())
+                self.assertEqual(plan['environment']['MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING'], '0')
+                env = {'D3DM_ENABLE_METALFX': '1', 'VKD3D_CONFIG': 'dxr'}
+                graphics.apply_environment(backend, env, self.data)
+                self.assertNotIn('D3DM_ENABLE_METALFX', env)
+                self.assertNotIn('VKD3D_CONFIG', env)
+                self.assertEqual(env['MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING'], '0')
+            with self.assertRaisesRegex(ValueError, 'Direct3D 12'):
+                graphics.runtime_plan('intel-vkd3d', self.data, d3d11_only=True)
+            icd.write_text(json.dumps({'ICD': {'library_path': '../../../../outside.dylib'}}))
+            plan = graphics.runtime_plan('intel-vkd3d', self.data)
+            self.assertFalse(plan['available'])
+            self.assertTrue(any('invalid bundled MoltenVK library path' in item for item in plan['missing']))
+        with patch.object(graphics, 'is_intel_mac', return_value=False):
+            plan = graphics.runtime_plan('intel-dxvk', self.data)
+            self.assertFalse(plan['available'])
+            self.assertIn('Intel x86_64 build required', plan['missing'])
+
+    def test_packaged_intel_mode_uses_bundle_architecture_not_host_hardware(self):
+        with patch.object(graphics, 'PACKAGED', True), \
+                patch.object(graphics, 'BUNDLE_ARCHITECTURE', 'x86_64'), \
+                patch.object(graphics, 'is_intel_mac', return_value=False), \
+                patch.object(uwp, 'rosetta_available', return_value=True), \
+                patch.object(uwp, 'fex_available', return_value=True), \
+                patch.dict('os.environ', {'BOM_UWP_PROTOTYPE': '1'}):
+            self.assertTrue(graphics.is_intel_build())
+            self.assertEqual(graphics.default_backend(), 'intel-vkd3d')
+            profiles.atomic_json(graphics.settings_path(self.profile['id']), {'graphicsBackend': 'intel-dxvk'})
+            self.assertEqual(graphics.read_backend(self.profile['id']), 'intel-vkd3d')
+            dxvk = graphics.runtime_plan('intel-dxvk', self.data)
+            self.assertFalse(dxvk['available'])
+            self.assertIn('geometryShader', dxvk['description'])
+            vkd3d = graphics.runtime_plan('intel-vkd3d', self.data)
+            self.assertFalse(vkd3d['available'])
+            self.assertIn('12_1', vkd3d['description'])
+            env = {'KEEP': 'yes'}
+            with self.assertRaisesRegex(RuntimeError, '12_1'):
+                graphics.apply_environment('intel-vkd3d', env, self.data)
+            self.assertEqual(env, {'KEEP': 'yes'})
+            self.assertFalse(uwp.available())
+            self.assertFalse(uwp.enabled())
+            self.assertIn('This renderer is unavailable in the Intel x86_64 build',
+                          graphics.runtime_plan('d3dmetal', self.data)['missing'])
+            self.assertIn('This renderer is unavailable in the Intel x86_64 build',
+                          graphics.runtime_plan('fex-vkd3d', self.data)['missing'])
+            with self.assertRaisesRegex(RuntimeError, 'supported by this Blockintosh build'):
+                graphics.save_backend(self.profile['id'], 'd3dmetal')
+            with self.assertRaisesRegex(RuntimeError, 'geometryShader'):
+                graphics.save_backend(self.profile['id'], 'intel-dxvk')
+            with self.assertRaisesRegex(RuntimeError, '12_1'):
+                graphics.save_backend(self.profile['id'], 'intel-vkd3d')
+            with self.assertRaisesRegex(RuntimeError, 'not supported in the Intel x86_64 build'):
+                uwp.resolve_backend('d3dmetal-gptk3')
 
     def test_missing_components_fail_before_changing_environment(self):
         env = {'KEEP': 'yes'}

@@ -34,6 +34,7 @@ import zipfile
 import zlib
 
 from launcher_paths import ARTIFACTS, DATA, PACKAGED, ROOT, engine_root, ENGINE
+import launcher_graphics as graphics_backend
 
 EDITION = 'uwp'
 PACKAGE_NAME = 'Microsoft.MinecraftUWP'
@@ -58,7 +59,7 @@ SETTING = 'uwpExperimental'
 # Rosetta: GPTK 4 and GPTK 3 (the UWP DLLs through D3DMetal's DLL folder), and Mullion (a linked runtime copy, below)
 BACKENDS = ('d3dmetal', 'd3dmetal-gptk3', 'dxmt')
 GPTK_BACKENDS = ('d3dmetal', 'd3dmetal-gptk3')
-DEFAULT_BACKEND = 'd3dmetal-gptk3'
+DEFAULT_BACKEND = 'intel-dxvk' if graphics_backend.is_intel_build() else 'd3dmetal-gptk3'
 # FEX: Mullion, with D3D11 allowed (the Windows 10 Edition builds render with D3D11; VKD3D-Proton is D3D12 only).
 FEX_BACKENDS = ('fex-mullion',)
 FEX_DEFAULT_BACKEND = 'fex-mullion'
@@ -79,7 +80,7 @@ USER_AGENT = 'Blockintosh'
 
 def available():
     """This build carries the UWP DLLs (assets/compiled-uwp, installed by scripts/uwp_cache.py)."""
-    return rosetta_available() or fex_available()
+    return not graphics_backend.is_intel_build() and (rosetta_available() or fex_available())
 
 
 def rosetta_available():
@@ -101,6 +102,9 @@ def lane_of(backend):
 
 def resolve_backend(backend, *, announce=False):
     """The renderer a Windows 10 Edition launch uses for the profile's selection."""
+    if graphics_backend.is_intel_build():
+        raise RuntimeError('Windows 10 Edition builds are not supported in the Intel x86_64 build.')
+
     def say(message):
         if announce:
             print(message, flush=True)
@@ -113,7 +117,10 @@ def resolve_backend(backend, *, announce=False):
     if backend in ('fex-mullion', 'fex-vkd3d'):
         say('This build has no FEX Windows 10 Edition components; using Rosetta with GPTK 3 instead.')
     elif backend and backend != DEFAULT_BACKEND:
-        say('Windows 10 Edition runs on GPTK 4, GPTK 3 or Mullion; using GPTK 3 instead of ' + backend + '.')
+        if graphics_backend.is_intel_build():
+            say('Windows 10 Edition is unavailable in this Intel x86_64 build; using ' + DEFAULT_BACKEND + ' instead.')
+        else:
+            say('Windows 10 Edition runs on GPTK 4, GPTK 3 or Mullion; using GPTK 3 instead of ' + backend + '.')
     return DEFAULT_BACKEND
 
 
@@ -153,10 +160,10 @@ def _settings():
 def enabled():
     """The Windows 10 Edition (UWP) builds are an experiment the player turns on in Settings (launcher-settings.json
     uwpExperimental), and on by default in prototype builds (bundle.json uwpPrototype) or with BOM_UWP_PROTOTYPE=1."""
-    if os.environ.get('BOM_UWP_PROTOTYPE') == '1':
-        return True
     if not available():
         return False
+    if os.environ.get('BOM_UWP_PROTOTYPE') == '1':
+        return True
     setting = _settings().get(SETTING)
     if isinstance(setting, bool):
         return setting
@@ -652,6 +659,8 @@ def launch_environment(backend, prefix):
     if backend == 'dxmt':
         return rosetta_mullion_environment(prefix)
     import launcher_graphics as graphics
+    if backend in graphics.INTEL_BACKENDS:
+        raise RuntimeError('Windows 10 Edition builds are not supported in the Intel x86_64 build.')
     # no ray tracing for Windows 10 Edition: GPTK offers DirectX Raytracing only when asked (dxr)
     plan = graphics.runtime_plan(backend, dxr=False)
     if not plan['available']:
@@ -750,6 +759,9 @@ def renderer_settings(profile, environment, prefix, wine, backend):
     Ray tracing and DLSS stay off: the Windows 10 Edition builds have no RTX renderer, and DLSS needs Minecraft's own
     RTX path. The session restarts when the display's input scale changes (Wine reads it when it starts)."""
     import launcher_graphics as graphics
+    if backend in graphics.INTEL_BACKENDS:
+        graphics.prepare_session(wine, prefix, environment, backend)
+        return
     if backend in GPTK_BACKENDS:
         import launcher_metalfx as gptk
         gptk.configure_launch(profile, environment, backend)

@@ -496,9 +496,13 @@ def main():
     check = commands.add_parser('launch-check')
     check.add_argument('--game-dir', type=Path, required=True)
     check.add_argument('--graphics-backend', choices=graphics_backend.BACKENDS)
-    for name in ('account-select', 'profile-account', 'xbox-login', 'xbox-logout', 'account-store-login'):
+    for name in ('account-select', 'profile-account', 'xbox-login', 'xbox-logout'):
         command = commands.add_parser(name)
         command.add_argument('--account', required=True)
+    store_login = commands.add_parser('account-store-login')
+    store_target = store_login.add_mutually_exclusive_group(required=True)
+    store_target.add_argument('--profile', dest='store_profile')
+    store_target.add_argument('--account')
     commands.add_parser('stop-game')
     picture = commands.add_parser('account-picture')
     picture.add_argument('--account', required=True)
@@ -677,6 +681,8 @@ def main():
         print(json.dumps({**profile_inventory(), 'removedProfiles': lifecycle.removed_profiles()}))
         return
     engine = canonical_engine(getattr(args, 'engine', None) or args.runtime)
+    if graphics_backend.is_intel_build() and engine != ENGINE:
+        raise RuntimeError('The Intel x86_64 build only supports the bundled x86_64 runtime.')
     # Identity operations do not consume a runtime prefix. Archived identities
     # can be deleted without appearing in active discovery. All keep the
     # operation lock and running-game gate below.
@@ -743,6 +749,7 @@ def main():
                           'graphics': read_graphics(prefix, identifier=args.profile),
                           'graphicsByEdition': {edition: read_graphics(prefix, edition, args.profile) for edition in PRODUCTS},
                           'graphicsBackend': effective_backend(engine, graphics_backend.read_backend(args.profile), args.profile),
+                          'intelBuild': graphics_backend.is_intel_build(),
                           'launchLogsPath': str(diagnostics.logs_directory(DATA)) if diagnostics.logs_directory(DATA).is_dir() else None,
                           'highDPI': display.enabled(args.profile),
                           'metal3Fallback': graphics_backend.metal3_fallback(args.profile),
@@ -917,7 +924,10 @@ def main():
                         xbox.add_account(emit)
                     else:
                         accounts.find_account(args.account)
-                        xbox.sign_in(args.account, emit)
+                        if launcher_auth.enabled() and launcher_auth.unified_sign_in_enabled():
+                            launcher_auth.add_account(emit, replace=args.account)
+                        else:
+                            xbox.sign_in(args.account, emit)
                 except Exception as error:
                     # OAuth/service bodies and arbitrary exception text must never enter Activity.
                     message = str(error) if isinstance(error, RuntimeError) else 'Xbox sign-in could not complete. Try again.'
@@ -1122,9 +1132,19 @@ def main():
                                               engine, args.game_dir.resolve(), args.metal_hud, selected_backend)
                 print('Direct-launch app:', destination, flush=True)
             else:
-                scope = accounts.find_account(args.account)['storeScope'] if args.command == 'account-store-login' else accounts.store_scope(args.profile)
+                store_profile = getattr(args, 'store_profile', None)
+                if args.command == 'account-store-login' and store_profile:
+                    accounts.assign_store_scope(store_profile, store_profile)
+                    scope = accounts.store_scope(store_profile)
+                elif args.command == 'account-store-login':
+                    scope = accounts.find_account(args.account)['storeScope']
+                else:
+                    scope = accounts.store_scope(args.profile)
                 if args.command == 'login' and args.expected_store_scope and args.expected_store_scope != scope:
                     raise RuntimeError('The selected account changed. Press Play again to sign in for the current account.')
+                if args.command == 'login' and launcher_auth.enabled():
+                    accounts.assign_store_scope(args.profile, args.profile)
+                    scope = accounts.store_scope(args.profile)
                 env = accounts.scope_environment(scope)
                 env['BOM_HIDPI'] = '1' if display.enabled(args.profile) else '0'
                 env['BOM_METAL3_FALLBACK'] = '1' if graphics_backend.metal3_fallback(args.profile) else '0'
@@ -1132,10 +1152,7 @@ def main():
                     raise RuntimeError('Rebuild native Xodus before using saved-account Store sign-in.')
                 if args.command in ('login', 'account-store-login'):
                     if launcher_auth.enabled():
-                        identifier = launcher_auth.add_account(lambda event: print(json.dumps(event), flush=True),
-                            replace=args.account if args.command == 'account-store-login' else accounts.resolve(args.profile))
-                        if args.command == 'login' and accounts.resolve(args.profile) != identifier:
-                            accounts.assign(args.profile, identifier)
+                        launcher_auth.sign_in_store_only(scope, lambda event: print(json.dumps(event), flush=True))
                         return
                     subprocess.run([str(XODUS), 'login'], env=env, check=True)
                     store = accounts.store_status(scope)
@@ -1239,11 +1256,20 @@ def main():
                             command.append('--editor')
                         if not args.no_game_mode and engine in (ENGINE, metalsharp.ENGINE):
                             command.append('--game-mode')
-                        env, online = xbox.prepare_launch(args.profile, prefix, engine, env)
+                        achievements_opted_in = (
+                            accounts.resolve(args.profile) is not None
+                            and game_events.achievements_enabled(args.profile))
+                        if achievements_opted_in:
+                            env, online = xbox.prepare_launch(
+                                args.profile, prefix, engine, env,
+                                achievements=True)
+                        else:
+                            env, online = xbox.prepare_launch(
+                                args.profile, prefix, engine, env)
                         # Opt-in (BOM_GAME_EVENTS=record): keep what the game reports to Xbox Live.
-                        # Xbox achievements (opt-in per profile): record what the game reports
-                        # and send exactly that, for a Minecraft for Windows sign-in only.
-                        achievements = online and game_events.achievements_enabled(args.profile)
+                        # Xbox achievements: record what the game reports and send exactly that
+                        # to the selected Xbox account, independent of Microsoft Store sign-in.
+                        achievements = online and achievements_opted_in
                         events = game_events.prepare(env, accounts.resolve(args.profile) if online else None,
                                                      enabled=achievements)
                         renewal = xbox.title_renewal(args.profile, env) if online else None

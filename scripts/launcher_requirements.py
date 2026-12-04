@@ -20,7 +20,9 @@ def require_game_macos(backend='d3dmetal'):
     minimum = release.get('minimumGameMacOSByBackend', {}).get(backend, release['minimumGameMacOS'])
     current = platform.mac_ver()[0]
     if not current or tuple(map(int, current.split('.'))) < tuple(map(int, minimum.split('.'))):
-        renderer = {'d3dmetal-gptk3': 'GPTK 3', 'dxmt': 'Mullion', 'fex-vkd3d': 'VKD3D-Proton', 'fex-mullion': 'Mullion'}.get(backend, 'GPTK 4')
+        renderer = {'d3dmetal-gptk3': 'GPTK 3', 'dxmt': 'Mullion', 'fex-vkd3d': 'VKD3D-Proton',
+                    'fex-mullion': 'Mullion', 'intel-dxvk': 'DXVK',
+                    'intel-vkd3d': 'VKD3D-Proton'}.get(backend, 'GPTK 4')
         fallback = (' Select GPTK 3 (macOS 15.4+) or Mullion (macOS 15+) in Settings → Runtime.'
                     if backend == 'd3dmetal' else '')
         raise RuntimeError(f'Minecraft gameplay requires macOS {minimum} or later with the {renderer} renderer.' + fallback)

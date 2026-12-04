@@ -71,8 +71,9 @@ class XboxTests(unittest.TestCase):
                 if field: stale[field] = '2000-01-01T00:00:00Z'
             stale['_account_epoch'] = epoch
             (cache / 'device.json').write_text(json.dumps(stale))
-            def mint(access):
+            def mint(access, require_event_tickets=False):
                 self.assertEqual(access, 'fresh-access')
+                self.assertTrue(require_event_tickets)
                 self.assertTrue(preauth._online_preauth_problems(preauth._load_online_preauth(cache / 'device.json')))
                 fresh = dict(stale)
                 for field in preauth._ONLINE_PREAUTH_REQUIREMENTS.values():
@@ -82,7 +83,9 @@ class XboxTests(unittest.TestCase):
             with patch.object(xbox, 'post_form', return_value={'refresh_token': 'rotated-refresh', 'access_token': 'fresh-access', 'expires_in': 3600}), \
                     patch.object(xbox, 'credential') as keychain, patch.object(preauth, 'xbl_preauth', side_effect=mint), \
                     patch.object(xbox.pictures, 'fetch_gamerpic'), patch.object(xbox.time, 'time', return_value=1791400000):
-                refresh, path = xbox.prepare_tokens('default', 'old-refresh', emit=events.append)
+                refresh, path = xbox.prepare_tokens(
+                    'default', 'old-refresh', emit=events.append,
+                    require_event_tickets=True)
             payload = preauth._load_online_preauth(path)
             self.assertEqual(refresh, 'rotated-refresh')
             self.assertEqual(payload['msa_access_token'], 'fresh-access')
@@ -92,6 +95,55 @@ class XboxTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertNotIn('fresh-access', json.dumps(events))
             self.assertNotIn('rotated-refresh', json.dumps(events))
+
+    def test_event_tickets_are_complete_fresh_and_bound_to_the_profile_xuid(self):
+        payload = {
+            'xbl_xuid': '12345',
+            'event_device_token': 'device-ticket',
+            'event_device_uhs': 'device-hash',
+            'event_device_xuid': '12345',
+            'event_device_expiry': '2999-01-01T00:00:00Z',
+            'event_user_token': 'user-ticket',
+            'event_user_uhs': 'user-hash',
+            'event_user_xuid': '12345',
+            'event_user_expiry': '2999-01-01T00:00:00Z',
+        }
+        self.assertEqual(
+            preauth._validated_event_ticket_fields(payload, expected_xuid='12345'),
+            {key: value for key, value in payload.items() if key != 'xbl_xuid'})
+        mismatched = dict(payload, event_user_xuid='67890')
+        self.assertEqual(
+            preauth._validated_event_ticket_fields(mismatched, expected_xuid='12345'), {})
+        partial = dict(payload)
+        partial.pop('event_user_token')
+        self.assertEqual(preauth._validated_event_ticket_fields(partial), {})
+        self.assertNotIn(
+            'event_device_token',
+            preauth._sanitize_optional_event_tickets(mismatched))
+
+    def test_event_uploader_uses_selected_xbox_account_without_windows_store_session(self):
+        import launcher_xbox_events as uploads
+
+        class Session:
+            active = True
+            path = Path('/tmp/game-events.jsonl')
+
+        with patch.object(xbox.accounts, 'resolve', return_value='default'), \
+                patch.object(xbox.accounts, 'metadata', return_value={'xuid': '12345'}), \
+                patch.object(preauth, '_load_online_preauth',
+                             return_value={'xbl_xuid': '12345', 'xbl_uhs': 'hash', 'xbl_token': 'token'}), \
+                patch('launcher_auth.event_tickets', return_value={'device': (), 'user': ()}) as tickets, \
+                patch('launcher_auth.windows_title_enabled',
+                      side_effect=AssertionError('Store-title gate used')), \
+                patch.object(uploads, 'mark_eligible') as eligible, \
+                patch.object(uploads, 'Uploader') as uploader:
+            uploader.return_value.start.return_value = 'started'
+            result = xbox.event_uploader(
+                'default', {'WINEGDK_PREAUTH_DEVICE': 'Z:/account/device.json'}, Session())
+        self.assertEqual(result, 'started')
+        tickets.assert_called_once_with('default')
+        eligible.assert_called_once_with(Session.path)
+        self.assertEqual(uploader.call_args.kwargs['expected_xuid'], '12345')
 
     def test_missing_oauth_expiry_drops_previous_handoff(self):
         with tempfile.TemporaryDirectory() as td, patch.object(xbox, 'DATA', Path(td)), \
@@ -215,13 +267,27 @@ class XboxTests(unittest.TestCase):
                     return Response({'AuthorizationToken': auth})
                 return Response(auth)
             with patch('urllib.request.urlopen', side_effect=serve):
-                self.assertTrue(preauth.xbl_preauth('synthetic-access-secret'))
+                self.assertTrue(preauth.xbl_preauth(
+                    'synthetic-access-secret', require_event_tickets=True))
             payload = preauth._load_online_preauth(Path(td) / 'winegdk-preauth/device.json')
             self.assertFalse(preauth._online_preauth_problems(payload))
             self.assertEqual(payload['mp_rp'], 'https://multiplayer.minecraft.net/')
             self.assertEqual(payload['realms_rp'], 'https://pocket.realms.minecraft.net/')
             self.assertEqual(payload['xbl_gamertag'], 'TestPlayer')
             self.assertEqual(len(base64.b64decode(payload['ecc_private_blob_b64'])), 104)
+            windows_app_calls = [
+                body for _, body in calls
+                if body.get('AppId') == preauth.WINDOWS_TITLE_APP_ID
+            ]
+            self.assertEqual(
+                {body['RelyingParty'] for body in windows_app_calls},
+                {'http://vortex.microsoft.com', 'http://events.xboxlive.com'})
+            self.assertTrue(all(body['AppId'] == preauth.WINDOWS_TITLE_APP_ID
+                                for body in windows_app_calls))
+            self.assertEqual(payload['event_device_xuid'], payload['xbl_xuid'])
+            self.assertEqual(payload['event_user_xuid'], payload['xbl_xuid'])
+            self.assertEqual(payload['event_device_token'], 'synthetic-response-token')
+            self.assertEqual(payload['event_user_token'], 'synthetic-response-token')
             self.assertNotIn('synthetic-access-secret', json.dumps(messages))
             self.assertNotIn('synthetic-response-token', json.dumps(messages))
 

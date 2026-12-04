@@ -34,7 +34,9 @@ class SigningTests(unittest.TestCase):
 
     def test_identifiers_are_fixed_per_client(self):
         self.assertEqual(build_signing.KEYCHAIN_CLIENTS,
-                         {'xodus-cli': 'dev.bedrockonmacos.xodus', 'BedrockCredentials': 'dev.bedrockonmacos.credentials'})
+                         {'xodus-cli': 'dev.bedrockonmacos.xodus',
+                          'BlockintoshAuth': 'dev.blockintosh.auth', 'blockintosh-engine': 'blockintosh-engine',
+                          'BedrockCredentials': 'dev.bedrockonmacos.credentials'})
 
     def test_release_refuses_ad_hoc_keychain_clients(self):
         with patch.dict(os.environ, {'BOM_CODESIGN_IDENTITY': '-'}), \

@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import tarfile
 import io
 import hashlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -114,17 +115,17 @@ class PackagingTests(unittest.TestCase):
     def test_release_rejects_stale_download_and_shortcut_helpers(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            xodus, helper = root / 'xodus', root / 'native.dylib'
-            xodus.write_bytes(b'BOM_XODUS_PROFILE BOM_XODUS_PROGRESS')
+            engine, helper = root / 'blockintosh-engine', root / 'native.dylib'
+            engine.write_bytes(b'BOM_XODUS_PROFILE BOM_XODUS_PROGRESS')
             helper.write_bytes(b'bom_command_shortcut_event')
-            with self.assertRaisesRegex(RuntimeError, 'build-xodus.py'):
-                packaging.verify_launcher_features(xodus, helper)
-            xodus.write_bytes(b'BOM_XODUS_PACKAGE_PRODUCT')
+            with self.assertRaisesRegex(RuntimeError, 'build-unified-auth.py'):
+                packaging.verify_launcher_features(engine, helper)
+            engine.write_bytes(b'BOM_XODUS_PACKAGE_PRODUCT')
             helper.write_bytes(b'old Metal helper')
             with self.assertRaisesRegex(RuntimeError, 'build-metal-frame-pacing.py'):
-                packaging.verify_launcher_features(xodus, helper)
+                packaging.verify_launcher_features(engine, helper)
             helper.write_bytes(b'bom_command_shortcut_event')
-            packaging.verify_launcher_features(xodus, helper)
+            packaging.verify_launcher_features(engine, helper)
     def test_python_libraries_use_verified_archive_members_and_keep_notices(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -142,10 +143,66 @@ class PackagingTests(unittest.TestCase):
                 libraries = packaging.package_python_libraries(root / 'backend')
                 self.assertEqual(libraries['libssl.3.dylib'].read_bytes(), b'library')
                 self.assertEqual((root / 'backend/licenses/ssl-LICENSE').read_bytes(), b'notice')
+                self.assertEqual(packaging.package_python_libraries(root / 'x86-backend', 'x86_64'), {})
                 source.write_bytes(b'changed archive')
                 with self.assertRaisesRegex(RuntimeError, 'pinned launcher library archive'):
                     packaging.package_python_libraries(root / 'other')
                 self.assertFalse((root / 'other').exists())
+
+    def test_relocator_signs_bundle_helpers_but_leaves_bundle_executables_for_deep_signing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            object_file = folder / 'Python.framework/Versions/3.14/lib/python.o'
+            framework = folder / 'Python.framework/Versions/3.14/Frameworks/Tk.framework'
+            library = framework / 'Versions/9.0/Tk'
+            python_executable = folder / 'Python.framework/Versions/3.14/bin/python3.14'
+            object_file.parent.mkdir(parents=True)
+            library.parent.mkdir(parents=True)
+            framework_resources = framework / 'Resources'
+            framework_resources.mkdir(parents=True)
+            (framework / 'Versions/Current').symlink_to('9.0')
+            (framework_resources / 'Info.plist').write_bytes(
+                plistlib.dumps({'CFBundleExecutable': 'Tk'}))
+            python_executable.parent.mkdir(parents=True)
+            object_file.write_bytes(b'\xca\xfe\xba\xbe')
+            library.write_bytes(b'\xca\xfe\xba\xbe')
+            python_executable.write_bytes(b'\xca\xfe\xba\xbe')
+            install_commands = []
+            sign_commands = []
+
+            def inspect(command, **kwargs):
+                command = list(map(str, command))
+                binary = Path(command[-1])
+                if command[0] == '/usr/bin/otool':
+                    if command[1] == '-L':
+                        output = str(binary) + ':\n'
+                    elif command[1] == '-D' and binary == object_file:
+                        output = (str(binary) + ' (for architecture x86_64): LLVM bitcode wrapper\n' +
+                                  str(binary) + ' (for architecture arm64): LLVM bitcode wrapper\n')
+                    elif command[1] == '-D':
+                        output = (str(binary) + ':\n/opt/build/libfixture.dylib\n'
+                                  if binary == library else str(binary) + ':\n')
+                    elif command[1] == '-hv':
+                        file_type = 'MH_OBJECT' if binary == object_file else 'MH_DYLIB'
+                        output = 'Mach header\n filetype ' + file_type + '\n'
+                    else:
+                        output = ''
+                    return subprocess.CompletedProcess(command, 0, stdout=output)
+                if command[0] == '/usr/bin/install_name_tool':
+                    install_commands.append(command)
+                elif command[0] == '/usr/bin/codesign':
+                    sign_commands.append(command)
+                return subprocess.CompletedProcess(command, 0, stdout='')
+
+            with patch.object(packaging, 'run', side_effect=inspect):
+                packaging.relocate_libraries(folder, [])
+
+            self.assertFalse(any(command[-1] == str(object_file) for command in install_commands))
+            self.assertTrue(any(command[-1] == str(library) and '-id' in command
+                                for command in install_commands))
+            self.assertIn(str(object_file), [command[-1] for command in sign_commands])
+            self.assertIn(str(python_executable), [command[-1] for command in sign_commands])
+            self.assertNotIn(str(library), [command[-1] for command in sign_commands])
 
     def test_only_gated_game_runtime_can_use_game_minimum(self):
         root = Path('/candidate/backend')
@@ -203,6 +260,39 @@ class PackagingTests(unittest.TestCase):
             graphics.write_bytes(b'graphics'); wine.unlink()
             with self.assertRaisesRegex(RuntimeError, 'Pinned runtime input'):
                 packaging.verify_runtime_inputs(root, lock)
+
+    def test_intel_package_requires_both_renderers_and_a_local_x86_moltenvk_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = Path(temporary) / 'runtime/wine'
+            dxvk = engine / 'share/metalsharp/vkd3d/dxvk/x86_64-windows'
+            vkd3d = engine / 'share/metalsharp/vkd3d/vkd3d-proton/x86_64-windows'
+            loader = engine / 'lib/wine/x86_64-unix/libvulkan.1.dylib'
+            icd = engine / 'lib/moltenvk-vkmt/MoltenVK_icd.json'
+            driver = icd.parent / 'libMoltenVK.dylib'
+            for folder, names in ((dxvk, ('d3d11.dll', 'd3d10core.dll', 'dxgi.dll')),
+                                  (vkd3d, ('d3d12.dll', 'd3d12core.dll', 'dxgi.dll'))):
+                folder.mkdir(parents=True)
+                for name in names:
+                    (folder / name).touch()
+            loader.parent.mkdir(parents=True)
+            loader.touch()
+            icd.parent.mkdir(parents=True)
+            driver.touch()
+            icd.write_text(json.dumps({'ICD': {'library_path': './libMoltenVK.dylib'}}))
+            with patch.object(packaging, 'require_architecture') as require_architecture:
+                packaging.verify_intel_graphics_payload(engine)
+            self.assertEqual(require_architecture.call_args_list, [
+                call(loader.resolve(), 'x86_64'), call(driver.resolve(), 'x86_64')])
+
+            icd.write_text(json.dumps({'ICD': {'library_path': '../../../../outside.dylib'}}))
+            with self.assertRaisesRegex(RuntimeError, 'does not resolve to a driver inside'):
+                packaging.verify_intel_graphics_payload(engine)
+            icd.write_text(json.dumps({'ICD': {'library_path': './missing.dylib'}}))
+            with self.assertRaisesRegex(RuntimeError, 'does not resolve to a driver inside'):
+                packaging.verify_intel_graphics_payload(engine)
+            (vkd3d / 'd3d12.dll').unlink()
+            with self.assertRaisesRegex(RuntimeError, 'missing bundled component'):
+                packaging.verify_intel_graphics_payload(engine)
 
     def test_release_channel_is_explicit_and_news_matches_beta(self):
         release = json.loads((ROOT / 'release.json').read_text())

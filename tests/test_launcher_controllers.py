@@ -39,6 +39,16 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(env['SDL_GAMECONTROLLERCONFIG'], 'custom')
         self.assertEqual(env['SDL_JOYSTICK_HIDAPI_XBOX'], '0')
 
+    def test_nintendo_pads_map_to_xbox_by_position_unless_the_player_wants_labels(self):
+        env = {}
+        controllers.environment(env)
+        for hint in ('SWITCH', 'JOY_CONS', 'COMBINE_JOY_CONS', 'NINTENDO_CLASSIC'):
+            self.assertEqual(env['SDL_JOYSTICK_HIDAPI_' + hint], '1')
+        self.assertEqual(env['SDL_GAMECONTROLLER_USE_BUTTON_LABELS'], '0')
+        env = {'SDL_GAMECONTROLLER_USE_BUTTON_LABELS': '1', 'SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS': '0'}
+        controllers.environment(env)
+        self.assertEqual((env['SDL_GAMECONTROLLER_USE_BUTTON_LABELS'], env['SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS']), ('1', '0'))
+
     def test_iokit_reads_every_pad_unless_the_player_chose_gamecontroller(self):
         env = {}
         controllers.environment(env)
@@ -171,7 +181,9 @@ class ControllerTests(unittest.TestCase):
             entries = configure.call_args.args[-1]
             self.assertEqual(entries[controllers.WINEBUS], {'Enable SDL': 1, 'Map Controllers': 1})
             self.assertEqual({key.rsplit('\\', 1)[-1] for key in entries if key != controllers.WINEBUS},
-                             {'054c/05c4', '054c/09cc', '054c/0ba0', '054c/0ce6', '054c/0df2'})
+                             {'054c/05c4', '054c/09cc', '054c/0ba0', '054c/0ce6', '054c/0df2'}
+                             | {'057e/' + product for product in controllers.NINTENDO_PRODUCTS})
+            self.assertIn('057e/2009', {key.rsplit('\\', 1)[-1] for key in entries})
             self.assertTrue(all(values == {'Hidraw': 0} for key, values in entries.items()
                                 if key != controllers.WINEBUS))
             server = str(Path(wine).parent / 'wineserver')
@@ -193,6 +205,8 @@ class ControllerTests(unittest.TestCase):
                 self.assertTrue(all(values == {'Hidraw': 1} for key, values in entries.items()
                                     if key != controllers.WINEBUS))
                 self.assertIn('Sony pads keep raw HID', str(printed.call_args))
+                # Nintendo's pads are left alone without SDL
+                self.assertFalse(any('057e/' in key for key in entries))
 
     def test_existing_policy_is_reused_from_active_control_set(self):
         with tempfile.TemporaryDirectory() as root:

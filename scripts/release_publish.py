@@ -7,8 +7,8 @@ From release.json and news/launcher.json this writes, in a checkout of the relea
 and, in --out, release-body.md (the GitHub release text) and release.env (tag, title, stem) for the workflow.
 
 With --intel, after that: Blockintosh Intel's zip (Blockintosh-Intel-<version>-build<build>.zip, in the same release)
-as the first <item> of its own feed, updates/appcast-intel.xml, which Blockintosh Intel.app reads, and a line for it in
-release-body.md.
+as the first <item> of its own feed, updates/appcast-intel.xml, which Blockintosh Intel.app reads, and a line in
+release-body.md pointing players at the two disk images (scripts/build-dmg.py), which they install from.
 """
 import argparse
 from email.utils import format_datetime
@@ -171,8 +171,10 @@ def publish_intel(args):
     args.out.mkdir(parents=True, exist_ok=True)
     body = args.out / 'release-body.md'
     if body.is_file():
-        body.write_text(body.read_text() + f'\n**Intel Macs:** download {args.zip.name} (Blockintosh Intel, macOS '
-                        f"{release['minimumMacOS']} or later). Apple-silicon Macs: {stem}.zip.\n")
+        # players install from the disk images; the zips are Sparkle's update payloads
+        body.write_text(body.read_text() + f'\n**Download:** {stem}.dmg for Apple-silicon Macs, or '
+                        f'{intel_stem(stem)}.dmg (Blockintosh Intel) for Intel Macs, macOS {release["minimumMacOS"]} '
+                        'or later. Open it and drag the app to Applications.\n')
     shutil.copy2(appcast_path, args.out / 'appcast-intel.xml')
     print(f'{title}: {args.zip.name} signed ({length} bytes), Intel appcast item added for tag {tag}')
 

@@ -19,6 +19,9 @@ WINEBUS = r'System\CurrentControlSet\Services\WineBus'
 PENDING_RESTART = '.blockintosh-controllers-pending'
 # Match Wine's is_dualshock4_gamepad / is_dualsense_gamepad device lists.
 SONY_PRODUCTS = ('05c4', '09cc', '0ba0', '0ce6', '0df2')
+# Nintendo's pads that SDL 2's Switch driver reads: Joy-Con (L) and (R), the Switch Pro Controller, the charging grip
+# and the Switch Online SNES, N64 and Genesis controllers. (Switch 2 pads need SDL 3, which the runtime doesn't have.)
+NINTENDO_PRODUCTS = ('2006', '2007', '2009', '200e', '2017', '2019', '201e')
 SDL_LIBRARY = 'libSDL2-2.0.0.dylib'
 DYLD_DEFAULT_FALLBACK = [str(Path.home() / 'lib'), '/usr/local/lib', '/usr/lib']
 # The community SDL_GameControllerDB (zlib), pinned in sources.lock.json: mappings for pads SDL's built-in list lacks.
@@ -36,6 +39,17 @@ def environment(env, wine=None):
     # SDL handles USB/Bluetooth report differences and the physical button layout.
     env['SDL_JOYSTICK_HIDAPI_PS4'] = '1'
     env['SDL_JOYSTICK_HIDAPI_PS5'] = '1'
+    # Nintendo's pads through SDL's Switch driver too: the Pro Controller, Joy-Con (a left and right pair played as one
+    # pad) and the Switch Online controllers.
+    env['SDL_JOYSTICK_HIDAPI_SWITCH'] = '1'
+    env['SDL_JOYSTICK_HIDAPI_JOY_CONS'] = '1'
+    env.setdefault('SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS', '1')
+    env['SDL_JOYSTICK_HIDAPI_NINTENDO_CLASSIC'] = '1'
+    # Xbox layout by position, not by label. SDL 2 maps a Nintendo pad by the letters printed on it, so Nintendo's A
+    # (on the right) becomes Xbox's A (at the bottom) and B, X and Y move with it; the games only speak Xbox, so every
+    # face button did the job of the one beside it. By position, the bottom button is A on every pad, as the games'
+    # prompts show it. SDL_GAMECONTROLLER_USE_BUTTON_LABELS=1 in Blockintosh's environment keeps the letters.
+    env.setdefault('SDL_GAMECONTROLLER_USE_BUTTON_LABELS', '0')
     # SDL 2.32's IOKit driver drops every pad Apple's GameController framework says it supports, leaving it to SDL's
     # GameController (MFi) driver, and GameController can claim a pad without ever producing it: SDL then lists no
     # controller at all (libsdl-org/SDL#16473, not fixed in SDL 2). In Wine that path can't deliver input anyway:
@@ -155,6 +169,10 @@ def apply(wine, prefix, env):
     sdl = env.get('SDL_JOYSTICK_HIDAPI', '1') != '0' and _sdl_library(wine).is_file()
     for product in SONY_PRODUCTS:
         entries[WINEBUS + r'\Devices\054c/' + product] = {'Hidraw': 0 if sdl else 1}
+    # Nintendo's pads only ever as SDL's mapped Xbox pad: their raw HID reports mean nothing to the games
+    if sdl:
+        for product in NINTENDO_PRODUCTS:
+            entries[WINEBUS + r'\Devices\057e/' + product] = {'Hidraw': 0}
     changed = configure_registry(wine, prefix, env, entries)
     if changed:
         pending.touch()
@@ -174,7 +192,9 @@ def apply(wine, prefix, env):
     if sdl:
         print('Controllers: SDL maps pads to Xbox controls' +
               (', with ' + Path(env['SDL_GAMECONTROLLERCONFIG_FILE']).name if env.get('SDL_GAMECONTROLLERCONFIG_FILE') else '') +
-              '; DualShock 4 and DualSense through SDL.', flush=True)
+              '; DualShock 4, DualSense and Nintendo pads through SDL, '
+              + ('by button position (Xbox layout).' if env.get('SDL_GAMECONTROLLER_USE_BUTTON_LABELS', '0') == '0'
+                 else 'by button label.'), flush=True)
     else:
         print('Controllers: SDL mapping unavailable; Sony pads keep raw HID.', flush=True)
     return changed

@@ -72,6 +72,16 @@ Known limits:
 - **Enhancements.** Opt-in LeviLamina client mod loader (choose, upgrade or
   downgrade its version, with a LeviMC mod library), BetterRTX presets, a
   native Vanilla RTX tuner and DLL injection, all in Add-ons → Enhancements.
+- **Minecraft: Java Edition** (0.7.1). Runs natively on Java (Azul Zulu,
+  downloaded for you) without Wine, with OpenGL 4.6 on Metal through
+  WineMetalGL. Installations of any release, snapshot or old version, vanilla,
+  Fabric or Quilt, with Sodium and Iris; mods, resource packs and shader packs
+  from Modrinth or CurseForge; and your Prism Launcher, MultiMC, Modrinth App,
+  CurseForge and Minecraft Launcher instances, played in their own folders.
+  Recent servers can be joined from the Play page in one click, and Settings
+  has the Java settings other Java launchers have: memory, your own Java per
+  version, Java arguments and environment variables, the game window, and
+  pre-launch, wrapper and post-exit commands.
 - **More Minecraft games** (0.7.0). Minecraft Dungeons, Dungeons II and
   Legends, downloaded from the Microsoft Store or Xbox Game Pass with your own
   account, or located, Steam copies included (they run with your own Steam
@@ -89,8 +99,12 @@ Known limits:
   silicon with Metal (PearRuntime), at the Mac's own resolution, with keyboard
   and mouse. Turn it on in Settings → Experimental. See
   [docs/ios-backend-phase1.md](docs/ios-backend-phase1.md).
+- **Play, Cancel and Stop.** While a game starts, Play turns into a red Cancel
+  that stops the launch; while it's open, a red Stop that quits it.
 - **Controllers.** Navigate the launcher and play with a controller.
-  DualSense and DualShock 4 mappings are set up automatically.
+  DualSense, DualShock 4 and Nintendo Switch pads are set up automatically,
+  with the Switch pads' buttons in the Xbox layout. See
+  [docs/controllers.md](docs/controllers.md).
 - **Online.** Xbox presence, an online friends list and Discord Rich Presence.
 - **Updates.** Sparkle updates, with small delta downloads between recent
   releases.
@@ -116,9 +130,9 @@ included. See [docs/unified-auth.md](docs/unified-auth.md).
 Download the latest release from the
 [website](https://blockintosh.multision.dev) or the
 [releases page](https://github.com/multision/blockintosh-releases/releases).
-Unzip it, move `Blockintosh.app` to Applications and open it. On an Intel
-Mac, download `Blockintosh-Intel-<version>.zip` and use `Blockintosh Intel.app`
-instead. The packaged app
+Open the disk image and drag `Blockintosh.app` to Applications, then open it.
+On an Intel Mac, download `Blockintosh-Intel-<version>.dmg` and use
+`Blockintosh Intel.app` instead. The packaged app
 includes its backend and runtimes, so you do not need this repository to play.
 Setup help and troubleshooting are on the
 [documentation page](https://blockintosh.multision.dev/docs.html).

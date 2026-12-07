@@ -38,3 +38,38 @@ struct LauncherLoadingButton: View {
             .accessibilityLabel(title).accessibilityValue("In progress")
     }
 }
+
+/// Play while the player waits on a launch: red, and pressing it cancels the launch. large is the new look's big Play
+/// button, the classic look's capsule otherwise; compact is the small one beside a download's progress.
+struct LaunchCancelButton: View {
+    var cancelling = false
+    var status = ""
+    var large = false
+    var compact = false
+    var fraction: Double? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if large { button.buttonStyle(PlayButtonStyle(stop: true)) } else { button.buttonStyle(MintButtonStyle(stop: true)) }
+        }
+        .allowsHitTesting(!cancelling)
+        .help(cancelling ? "Stopping the launch…" : "Cancel the launch" + (status.isEmpty ? "" : " (" + status + ")"))
+        .accessibilityLabel(cancelling ? "Cancelling the launch" : "Cancel the launch")
+        .accessibilityValue(status)
+    }
+
+    private var button: some View {
+        Button(action: action) {
+            if compact {
+                Image(systemName: "xmark").font(.system(size: large ? 17 : 11, weight: .heavy))
+                    .frame(width: large ? 46 : nil, height: large ? 52 : nil)
+            } else {
+                HStack(spacing: 10) {
+                    LauncherProgressRing(fraction: fraction, symbol: "xmark", tint: .white, size: large ? 20 : 18)
+                    Text(cancelling ? "CANCELLING" : "CANCEL")
+                }.frame(width: large ? 236 : nil, height: large ? 52 : nil)
+            }
+        }
+    }
+}

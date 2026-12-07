@@ -88,6 +88,9 @@ struct ClassicDashboard: View {
             HStack(spacing: 18) {
                 if let progress = model.buildDownload {
                     BuildDownloadIndicator(progress: progress)
+                } else if model.canCancelLaunch(nil) || model.cancellingLaunch(nil) {
+                    // waiting on the launch: Play becomes a red Cancel
+                    LaunchCancelButton(cancelling: model.cancellingLaunch(nil), status: model.status, action: model.cancelLaunch)
                 } else if model.busy && !model.running {
                     LauncherLoadingButton(title: model.status.hasPrefix("Starting") ? "STARTING" : "PREPARING", symbol: "play.fill")
                 } else if model.running {

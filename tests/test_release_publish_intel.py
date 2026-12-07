@@ -65,7 +65,9 @@ class IntelPublishTests(unittest.TestCase):
         # the notes are the release's own
         self.assertIn(f'updates/{self.stem}.html</sparkle:releaseNotesLink>', appcast)
         self.assertEqual((args.out / 'appcast-intel.xml').read_text(), appcast)
-        self.assertIn(args.zip.name, (args.out / 'release-body.md').read_text())
+        body = (args.out / 'release-body.md').read_text()
+        self.assertIn(publish.intel_stem(self.stem) + '.dmg', body)
+        self.assertIn(self.stem + '.dmg', body)
         self.assertFalse((self.releases / 'updates/appcast.xml').exists())
         # the same build only once
         with self.assertRaises(SystemExit):

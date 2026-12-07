@@ -116,6 +116,8 @@ enum LauncherAsset: String, CaseIterable {
     case legendsKeyArt = "legends-key-art.webp"
     /// The Microsoft Store listing's hero art (without a title) for Minecraft: Java & Bedrock Edition for PC (9NXP44L49SHJ)
     case javaKeyArt = "java-key-art.webp"
+    /// Java Edition's Discord news card: Discord's own key visual (logo and characters on blurple)
+    case discordCard = "discord-card.webp"
     /// The new UI's Editor button: an 8×8 pixel pencil, drawn as a template
     case editorPencil = "editor-pencil.png"
     /// The new UI's notifications button: a 9×9 pixel bell, drawn as a template

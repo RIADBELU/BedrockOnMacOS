@@ -19,6 +19,13 @@ class IOSPackagingTests(unittest.TestCase):
                 self.assertIn("'scripts/ios_native_poc.py', 'build', '--output'", source)
                 self.assertIn("'runtime/pearruntime'", source)
 
+    def test_blockintosh_intel_has_no_pearruntime(self):
+        # Minecraft for iOS is arm64; build-intel-app.py refuses any Mach-O without an x86_64 slice.
+        source = (ROOT / 'scripts/package-native-backend.py').read_text()
+        self.assertIn("    if not intel:\n        run([sys.executable, ROOT / 'scripts/ios_native_poc.py', 'build'", source)
+        self.assertIn('if !model.intelBuild {\n                IOSEditionToggle',
+                      (ROOT / 'native/BedrockOnMacOS/Sources/BedrockOnMacOS/LauncherPages.swift').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

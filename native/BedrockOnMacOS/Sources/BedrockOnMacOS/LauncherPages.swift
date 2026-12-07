@@ -150,27 +150,34 @@ struct BuildsPage: View {
 struct SettingsPage: View {
     @EnvironmentObject private var model: LauncherModel
     @AppStorage(LauncherLook.key) private var classic = false
+    /// Java Edition's settings take the place of Bedrock's (video, runtime and startup) while it's selected
+    @Environment(\.launcherGame) private var game
     var body: some View {
-        LauncherPageShell(title: "Settings", subtitle: "Preferences for " + (model.selectedProfileName)) {
+        LauncherPageShell(title: "Settings", subtitle: game == .java ? "Java Edition · defaults for every installation"
+                                                                        : "Preferences for " + (model.selectedProfileName)) {
             EmptyView()
         } content: {
             LauncherColumns {
                 VStack(spacing: 20) {
-                    VideoSettingsView(ios: model.ios).id(model.selectedProfileID + model.engine)
-                    RuntimeSettingsView()
-                    LauncherPanel(title: "MINECRAFT STARTUP") {
-                        LauncherDetail(title: "Applies to", value: model.selectedProfileName + " · " + model.treatmentCacheEditionName)
-                        LauncherToggle(title: "Treatment cache workaround", detail: "For a menu freeze after the first successful launch. Backs up and clears Minecraft’s Flighting and treatments folders before every launch of this profile and edition. Minecraft downloads these caches again.",
-                                       isOn: Binding(get: { model.treatmentCacheWorkaroundEnabled }, set: model.setTreatmentCacheWorkaround))
-                            .disabled(!model.canOperate || !model.supportedRuntime || model.selectedProfile == nil)
-                        LauncherAction(title: "Back up & clear caches now", symbol: "arrow.clockwise") { model.clearTreatmentCache() }
-                            .disabled(!model.canOperate || !model.supportedRuntime || model.selectedProfile == nil)
-                        if let path = model.treatmentCacheBackupsPath {
-                            LauncherAction(title: "Open cache backups", symbol: "folder") { model.reveal(path) }
+                    if game == .java {
+                        JavaSettingsPanels()
+                    } else {
+                        VideoSettingsView(ios: model.ios).id(model.selectedProfileID + model.engine)
+                        RuntimeSettingsView()
+                        LauncherPanel(title: "MINECRAFT STARTUP") {
+                            LauncherDetail(title: "Applies to", value: model.selectedProfileName + " · " + model.treatmentCacheEditionName)
+                            LauncherToggle(title: "Treatment cache workaround", detail: "For a menu freeze after the first successful launch. Backs up and clears Minecraft’s Flighting and treatments folders before every launch of this profile and edition. Minecraft downloads these caches again.",
+                                           isOn: Binding(get: { model.treatmentCacheWorkaroundEnabled }, set: model.setTreatmentCacheWorkaround))
+                                .disabled(!model.canOperate || !model.supportedRuntime || model.selectedProfile == nil)
+                            LauncherAction(title: "Back up & clear caches now", symbol: "arrow.clockwise") { model.clearTreatmentCache() }
+                                .disabled(!model.canOperate || !model.supportedRuntime || model.selectedProfile == nil)
+                            if let path = model.treatmentCacheBackupsPath {
+                                LauncherAction(title: "Open cache backups", symbol: "folder") { model.reveal(path) }
+                            }
+                            LauncherNote("Close Minecraft first. Worlds, game options and sign-ins are kept. Switch the selected build to configure its Release or Preview edition.")
                         }
-                        LauncherNote("Close Minecraft first. Worlds, game options and sign-ins are kept. Switch the selected build to configure its Release or Preview edition.")
+                        ExperimentalSettingsView()
                     }
-                    ExperimentalSettingsView()
                     LauncherPanel(title: "APP & STORAGE") {
                         LauncherDetail(title: "Version", value: LauncherRelease.label)
                         if LauncherRelease.hasUnifiedAuthEngine {
@@ -209,16 +216,19 @@ struct SettingsPage: View {
                 }
             } aside: {
                 VStack(spacing: 20) {
+                    if game == .java { JavaRuntimesPanel() }
                     WallpaperSettingsView(note: classic ? nil : "Shows behind the window in Liquid Glass mode (theme menu) and on the setup screens.")
                     DiscordSettingsView(presence: model.discordPresence)
-                    LauncherPanel(title: "QUICK LAUNCH") {
-                        Text(model.selectedBuild?.version ?? "Choose a Minecraft build")
-                            .font(.system(size: 17, weight: .semibold))
-                        LauncherNote(model.selectedProfileName)
-                        Button(action: model.createShortcut) {
-                            Label("Create shortcut", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
-                        }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate || model.selectedBuild == nil)
-                        LauncherNote("Launch from Finder or add the shortcut to Steam.")
+                    if game != .java {
+                        LauncherPanel(title: "QUICK LAUNCH") {
+                            Text(model.selectedBuild?.version ?? "Choose a Minecraft build")
+                                .font(.system(size: 17, weight: .semibold))
+                            LauncherNote(model.selectedProfileName)
+                            Button(action: model.createShortcut) {
+                                Label("Create shortcut", systemImage: "arrow.up.forward.app").frame(maxWidth: .infinity)
+                            }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate || model.selectedBuild == nil)
+                            LauncherNote("Launch from Finder or add the shortcut to Steam.")
+                        }
                     }
                 }
             }
@@ -382,8 +392,11 @@ struct ExperimentalSettingsView: View {
                 isOn: Binding(get: { model.uwpExperimental }, set: model.setUWPExperimental))
                 .disabled(!model.canOperate || !model.uwpAvailable)
             LauncherDivider()
-            IOSEditionToggle(ios: model.ios)
-            LauncherDivider()
+            // Minecraft for iOS is arm64: Blockintosh Intel can't run it.
+            if !model.intelBuild {
+                IOSEditionToggle(ios: model.ios)
+                LauncherDivider()
+            }
             LauncherToggle(title: "Xbox achievements",
                            detail: "Sends the game's own Xbox Live events for the profile's Xbox account, as Minecraft for Windows does, so Xbox can grant achievements. Blockintosh never creates or changes events. Third-party clients are a gray area under Xbox's terms; off by default.",
                            isOn: Binding(get: { model.xboxAchievements }, set: model.setXboxAchievements))

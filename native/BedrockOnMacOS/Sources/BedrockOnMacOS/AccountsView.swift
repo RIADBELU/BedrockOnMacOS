@@ -3,6 +3,7 @@ import SwiftUI
 struct AccountsPage: View {
     @EnvironmentObject var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
+    @State private var editingLocal: JavaAccount?
     var body: some View {
         LauncherPageShell(title: "Your accounts",
                           subtitle: model.unifiedSignInEnabled
@@ -73,7 +74,8 @@ struct AccountsPage: View {
                     }
                 }
             }
-        }.task { await model.refreshAccountPictures() }
+        }.sheet(item: $editingLocal) { account in JavaLocalProfileSheet(account: account) }
+            .task { await model.refreshAccountPictures() }
     }
     private func accountCard(_ account: SavedXboxAccount) -> some View {
         LauncherTile(selected: account.id == model.globalAccountID) {
@@ -115,16 +117,29 @@ struct AccountsPage: View {
         let selected = account.id == java.accounts.selected
         return LauncherTile(selected: selected) {
             HStack {
-                JavaPortrait(name: account.name, size: 54)
+                // a local profile wears its own skin file; a signed-in account fetches its face by UUID
+                JavaPortrait(name: account.name, uuid: account.local ? nil : account.uuid,
+                             skinPath: account.local ? account.skin : nil, size: 54)
                 Spacer()
                 Menu {
-                    Button("Sign in again") { java.signIn() }.disabled(java.signingIn)
-                    Button("Sign out of Java Edition", role: .destructive) { Task { await java.signOut(account) } }
+                    if account.local {
+                        Button("Edit username or skin…") { editingLocal = account }
+                    } else {
+                        Button("Sign in again") { java.signIn() }.disabled(java.signingIn)
+                    }
+                    Button(account.local ? "Remove local profile" : "Sign out of Java Edition", role: .destructive) {
+                        Task {
+                            if account.local { await java.deleteLocalProfile(account) }
+                            else { await java.signOut(account) }
+                        }
+                    }
                 } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).accessibilityLabel("Actions for " + account.name)
             }
             Text(account.name).font(.system(size: 18, weight: .bold)).lineLimit(1)
-            Text("JAVA EDITION" + (account.gamertag.map { " · XBOX: " + $0.uppercased() } ?? ""))
+            Text(account.local
+                  ? "LOCAL PROFILE"
+                  : "JAVA EDITION" + (account.gamertag.map { " · XBOX: " + $0.uppercased() } ?? ""))
                 .font(.system(size: 7, weight: .heavy)).tracking(1).foregroundStyle(LauncherTheme.muted)
             HStack {
                 Button(selected ? "SELECTED" : "USE FOR JAVA EDITION") { Task { await java.selectAccount(account) } }

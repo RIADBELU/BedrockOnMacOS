@@ -13,12 +13,20 @@ code at microsoft.com/link, as for Xbox sign-in):
 Only the Microsoft refresh token is kept, in the Keychain (BedrockCredentials, service "Blockintosh Java Edition");
 a launch mints the Minecraft token again, in memory. DATA/java/accounts.json holds what the launcher shows: the
 Java profile's name and UUID, the gamertag and XUID, and the Bedrock account with the same XUID, if any.
+
+A local profile (kind "local" in accounts.json) is the way in without any sign-in: a username of the player's own
+and a skin PNG of their own. Its UUID is Minecraft's offline UUID for the name (UUIDv3 of "OfflinePlayer:<name>"),
+its access token is the literal "0", and its skin is kept at DATA/java/skins/<id>.png for the launcher to show.
+It plays wherever a signed-in account does — installations from other launchers, singleplayer and LAN; servers that
+check accounts turn it away, and Mojang's texture servers know nothing of the skin, so the game shows it only where
+skins come from local files (a skin mod, for instance).
 """
 import hashlib
 import json
 import os
 import re
 import signal
+import struct
 import subprocess
 import threading
 import time
@@ -42,8 +50,11 @@ SERVICES = 'https://api.minecraftservices.com'
 MINECRAFT_RP = 'rp://api.minecraftservices.com/'
 XBOX_RP = 'http://xboxlive.com'
 ACCOUNTS = meta.JAVA / 'accounts.json'
+SKINS = meta.JAVA / 'skins'
+PLAYER_NAME = re.compile(r'[A-Za-z0-9_]{1,16}')
 HOSTS = ('login.live.com', 'user.auth.xboxlive.com', 'xsts.auth.xboxlive.com', 'api.minecraftservices.com')
 LIMIT = 1024 * 1024
+SKIN_LIMIT = 1024 * 1024
 # XSTS refusals (XErr) the player can act on
 XSTS_ERRORS = {
     2148916233: 'This Microsoft account has no Xbox profile yet. Sign in once at xbox.com to create one, then try again.',
@@ -150,8 +161,10 @@ def state():
     for entry in value['accounts']:
         try:
             entry['id'] = str(uuid.UUID(entry['id']))
-            accounts.append({key: entry.get(key) for key in ('id', 'name', 'uuid', 'xuid', 'gamertag', 'bedrockAccount',
-                                                              'added', 'skin')})
+            clean = {key: entry.get(key) for key in ('id', 'name', 'uuid', 'xuid', 'gamertag', 'bedrockAccount',
+                                                     'added', 'skin', 'kind')}
+            clean['kind'] = 'local' if clean.get('kind') == 'local' else 'microsoft'
+            accounts.append(clean)
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
     selected = value.get('selected')
@@ -204,6 +217,93 @@ def bedrock_account(xuid):
     except (RuntimeError, OSError, KeyError, ValueError):
         pass
     return None
+
+
+# ------------------------------------------------------------------ local profiles (no sign-in)
+def offline_uuid(name):
+    """Minecraft's offline UUID for a username: UUIDv3 of "OfflinePlayer:<name>", as the game itself makes it."""
+    value = bytearray(hashlib.md5(('OfflinePlayer:' + name).encode('utf-8')).digest())
+    value[6] = (value[6] & 0x0F) | 0x30
+    value[8] = (value[8] & 0x3F) | 0x80
+    return str(uuid.UUID(bytes=bytes(value)))
+
+
+def checked_name(value):
+    value = str(value or '').strip()
+    if not PLAYER_NAME.fullmatch(value):
+        raise RuntimeError('A local profile name is 1–16 letters, numbers or underscores.')
+    return value
+
+
+def _skin_path(identifier):
+    return SKINS / (str(uuid.UUID(str(identifier))) + '.png')
+
+
+def _store_skin(identifier, source):
+    """The player's PNG, copied into DATA/java/skins: a Minecraft skin (64–256 wide, square or the classic 64×32)."""
+    source = Path(str(source)).expanduser()
+    try:
+        if not source.is_file() or source.stat().st_size > SKIN_LIMIT:
+            raise OSError
+        raw = source.read_bytes()
+    except (OSError, ValueError):
+        raise RuntimeError('That skin file could not be read (a PNG of at most 1 MB).') from None
+    if raw[:8] != b'\x89PNG\r\n\x1a\n' or raw[12:16] != b'IHDR':
+        raise RuntimeError('Choose a PNG skin file.')
+    width, height = struct.unpack('>II', raw[16:24])
+    if width not in (64, 128, 256) or height not in (width, width // 2):
+        raise RuntimeError('A Minecraft skin is 64×64, 128×128 or 256×256 (or the classic 64×32) PNG.')
+    SKINS.mkdir(parents=True, exist_ok=True)
+    target = _skin_path(identifier)
+    temporary = target.with_name('.' + target.name + '.tmp')
+    try:
+        temporary.write_bytes(raw)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return str(target)
+
+
+def create_local(name, skin=None):
+    """A local profile: a username and a skin, with no Microsoft sign-in. It becomes the selected Java account."""
+    name = checked_name(name)
+    value = state()
+    if any(entry.get('kind') == 'local' and str(entry.get('name') or '').lower() == name.lower()
+           for entry in value['accounts']):
+        raise RuntimeError('A local profile named ' + name + ' already exists.')
+    identifier = str(uuid.uuid4())
+    entry = {'id': identifier, 'name': name, 'uuid': offline_uuid(name), 'xuid': None, 'gamertag': None,
+             'bedrockAccount': None, 'added': int(time.time()),
+             'skin': _store_skin(identifier, skin) if skin else None, 'kind': 'local'}
+    value['accounts'] = value['accounts'] + [entry]
+    value['selected'] = identifier
+    save(value)
+    return entry
+
+
+def edit_local(identifier, name=None, skin=None, clear_skin=False):
+    """A local profile's username and/or skin. The offline UUID follows the name, as it does in the game."""
+    value = state()
+    entry = find(identifier)
+    if entry.get('kind') != 'local':
+        raise RuntimeError('Only a local profile’s username and skin can be changed here.')
+    changes = {}
+    if name is not None and str(name).strip() and str(name).strip() != entry['name']:
+        renamed = checked_name(name)
+        if any(other.get('kind') == 'local' and str(other.get('name') or '').lower() == renamed.lower()
+               and other['id'] != entry['id'] for other in value['accounts']):
+            raise RuntimeError('A local profile named ' + renamed + ' already exists.')
+        changes.update(name=renamed, uuid=offline_uuid(renamed))
+    if clear_skin:
+        _skin_path(identifier).unlink(missing_ok=True)
+        changes['skin'] = None
+    elif skin:
+        changes['skin'] = _store_skin(identifier, skin)
+    if changes:
+        entry = dict(entry, **changes)
+        value['accounts'] = [entry if other['id'] == identifier else other for other in value['accounts']]
+        save(value)
+    return entry
 
 
 # ------------------------------------------------------------------ token chain
@@ -339,7 +439,8 @@ def sign_in(emit):
         credential('write', identifier, refresh)
         entry = {'id': identifier, 'name': found['name'], 'uuid': found['id'], 'xuid': claims['xuid'],
                  'gamertag': claims['gamertag'], 'bedrockAccount': bedrock_account(claims['xuid']),
-                 'added': (existing or {}).get('added') or int(time.time()), 'skin': found['skin']}
+                 'added': (existing or {}).get('added') or int(time.time()), 'skin': found['skin'],
+                 'kind': 'microsoft'}
         value['accounts'] = [e for e in value['accounts'] if e['id'] != identifier] + [entry]
         value['selected'] = identifier
         save(value)
@@ -355,12 +456,16 @@ def sign_in(emit):
 
 
 def credentials(identifier=None):
-    """What a launch needs, minted now: {'name', 'uuid', 'accessToken', 'xuid', 'clientId'}. Never written to disk."""
+    """What a launch needs, minted now: {'name', 'uuid', 'accessToken', 'xuid', 'clientId'}. Never written to disk.
+    A local profile needs no sign-in: its own name and offline UUID, and the literal token offline play uses."""
     value = state()
     identifier = identifier or value['selected']
     if not identifier:
-        raise RuntimeError('Sign in to Minecraft: Java Edition in Accounts first.')
+        raise RuntimeError('Sign in to Minecraft: Java Edition in Accounts first, or create a local profile.')
     entry = find(identifier)
+    if entry.get('kind') == 'local':
+        return {'name': entry['name'], 'uuid': entry['uuid'], 'accessToken': '0', 'xuid': None, 'clientId': CLIENT,
+                'userType': 'legacy', 'local': True}
     refresh = credential('read', identifier)
     if not _text(refresh):
         raise RuntimeError('This Java Edition sign-in is missing from the Keychain. Sign in again in Accounts.')
@@ -394,9 +499,12 @@ def offline(entry):
 
 def sign_out(identifier):
     value = state()
-    find(identifier)
-    credential('delete', identifier)
-    value['accounts'] = [entry for entry in value['accounts'] if entry['id'] != identifier]
+    entry = find(identifier)
+    if entry.get('kind') == 'local':
+        _skin_path(identifier).unlink(missing_ok=True)
+    else:
+        credential('delete', identifier)
+    value['accounts'] = [item for item in value['accounts'] if item['id'] != identifier]
     if value['selected'] == identifier:
         value['selected'] = value['accounts'][0]['id'] if value['accounts'] else None
     save(value)

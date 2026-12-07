@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /* Minecraft: Java Edition. It runs natively on the Mac with no Wine: an installation (scripts/launcher_java_instances.py)
  * is a game version, a mod loader and Java settings with a game folder of its own; Play installs what it is missing
@@ -67,6 +68,11 @@ struct JavaAccount: Decodable, Identifiable, Equatable {
     var xuid: String? = nil
     var gamertag: String? = nil
     var bedrockAccount: String? = nil
+    /// "local" for a profile of the player's own (no sign-in); "microsoft" for one signed in here
+    var kind: String? = nil
+    /// a local profile's skin PNG on disk; a signed-in account's texture URL (not fetched yet)
+    var skin: String? = nil
+    var local: Bool { kind == "local" }
 }
 
 struct JavaAccounts: Decodable, Equatable {
@@ -135,12 +141,17 @@ final class JavaEditionModel: ObservableObject {
     /// What the running java-* operation is doing ("Installing", "Starting"); nil when none runs
     @Published var operation: String?
     @Published var progress: JavaEvent?
+    /// A Cancel was pressed while the game was starting: the launch is being interrupted
+    @Published private(set) var cancellingLaunch = false
     @Published var signInCode: String?
     @Published var signInURL: String?
     @Published var signInExpires: Date?
     @Published var signInMessage = ""
     @Published var signingIn = false
     @Published var error: String?
+    /// Java settings (Settings, with Java Edition selected) and the Java versions Blockintosh has downloaded
+    @Published var settings: JavaSettings?
+    @Published var runtimes: [String: JavaRuntime] = [:]
     @Published var selectedInstanceID: String? = UserDefaults.standard.string(forKey: "javaInstance") {
         didSet { UserDefaults.standard.set(selectedInstanceID, forKey: "javaInstance") }
     }
@@ -158,6 +169,8 @@ final class JavaEditionModel: ObservableObject {
     }
     var running: Bool { status?.running != nil }
     var busy: Bool { operation != nil }
+    /// Play's red Cancel: while Java, the game's files or a pre-launch command are being got ready
+    var canCancelLaunch: Bool { operation == "Starting" && !running && !cancellingLaunch }
 
     // MARK: backend
 
@@ -195,6 +208,8 @@ final class JavaEditionModel: ObservableObject {
             task.standardError = errors
             try task.run()
             if arguments.first == "java-sign-in" { signInProcess = task } else { process = task }
+            // a Cancel pressed before the launch process had started
+            if arguments.first == "java-play" && cancellingLaunch { task.interrupt() }
             let failure = await Task.detached { () -> String in
                 var buffer = Data()
                 func deliver(_ line: Data) async {
@@ -235,12 +250,32 @@ final class JavaEditionModel: ObservableObject {
     func refresh() async {
         do {
             let value = try await request(["java-status"], as: JavaStatus.self)
+            let wasRunning = running
             status = value
+            JavaLauncherBehavior.gameChanged(from: wasRunning, to: running)
             if selectedInstanceID == nil || !value.instances.contains(where: { $0.id == selectedInstanceID }) {
                 selectedInstanceID = value.instances.first?.id
             }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    func loadSettings() async {
+        guard let value = try? await request(["java-settings"], as: JavaSettingsState.self) else { return }
+        settings = value.settings; runtimes = value.runtimes
+    }
+
+    /// Change some Java settings; nil when saved, else why not.
+    func saveSettings(_ changes: [String: Any]) async -> String? {
+        guard let encoded = try? JSONSerialization.data(withJSONObject: changes) else { return "The settings could not be saved." }
+        do {
+            let value = try await request(["java-settings-set", "--json", String(decoding: encoded, as: UTF8.self)],
+                                          as: JavaSettingsState.self)
+            settings = value.settings; runtimes = value.runtimes
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -296,10 +331,12 @@ final class JavaEditionModel: ObservableObject {
     }
 
     func save(_ instance: JavaInstance, name: String, game: String, loader: String, loaderVersion: String?, addons: [String],
-              addonVersions: [String: String] = [:], memory: Int, renderer: String, width: Int?, height: Int?, jvmArguments: [String], account: String?) async -> Bool {
+              addonVersions: [String: String] = [:], memory: Int?, renderer: String, width: Int?, height: Int?, jvmArguments: [String], account: String?) async -> Bool {
         var arguments = ["java-instance-edit", "--instance", instance.id, "--name", name, "--game", game, "--loader", loader,
                          "--addons", addons.joined(separator: ","), "--addon-versions", encodedPins(addonVersions),
-                         "--memory", String(memory), "--renderer", renderer, "--account", account ?? ""]
+                         "--renderer", renderer, "--account", account ?? ""]
+        // none: the memory in Settings (Java settings)
+        if let memory { arguments += ["--memory", String(memory)] } else { arguments.append("--default-memory") }
         if let loaderVersion, loader != "vanilla" { arguments += ["--loader-version", loaderVersion] }
         if let width, let height { arguments += ["--width", String(width), "--height", String(height)] }
         else { arguments.append("--default-size") }
@@ -392,29 +429,48 @@ final class JavaEditionModel: ObservableObject {
         }
     }
 
-    func play(_ instance: JavaInstance) {
+    /// Start the instance; with server (host or host:port), Minecraft joins it once it starts.
+    func play(_ instance: JavaInstance, server: String? = nil) {
         guard !busy, !running else { return }
         guard !accounts.accounts.isEmpty || LauncherModel.javaOfflineDevelopment else {
-            error = "Sign in to Minecraft: Java Edition in Accounts first."
+            error = "Sign in to Minecraft: Java Edition in Accounts, or create a local profile, first."
             return
         }
         operation = "Starting"
         error = nil
-        launcher?.appendLog("\n› Playing " + instance.name + " (Minecraft " + instance.game + ")\n")
+        launcher?.appendLog("\n› Playing " + instance.name + " (Minecraft " + instance.game + ")"
+                            + (server.map { ", joining " + $0 } ?? "") + "\n")
         Task {
             // the status poll below shows the game running once Java has started it
             let poll = Task { @MainActor in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     await refresh()
-                    if running { operation = "Playing"; progress = nil }
+                    if running && !cancellingLaunch { operation = "Playing"; progress = nil }
                 }
             }
-            _ = await stream(["java-play", "--instance", instance.id]) { self.receiveProgress($0) }
+            _ = await stream(["java-play", "--instance", instance.id] + (server.map { ["--server", $0] } ?? [])) {
+                self.receiveProgress($0)
+            }
             poll.cancel()
+            if cancellingLaunch {
+                // a game started in the moment before the interrupt reached the launch goes too
+                _ = try? await data(["java-stop"])
+                cancellingLaunch = false
+                launcher?.appendLog("Launch cancelled.\n")
+            }
             operation = nil; progress = nil
             await refresh()
         }
+    }
+
+    /// Play's red Cancel: interrupt the launch (the downloads and checks before the game starts, a pre-launch command)
+    func cancelLaunch() {
+        guard canCancelLaunch else { return }
+        cancellingLaunch = true
+        operation = "Cancelling"
+        launcher?.appendLog("Cancelling the launch…\n")
+        process?.interrupt()
     }
 
     func stop() {
@@ -481,6 +537,51 @@ final class JavaEditionModel: ObservableObject {
         catch { self.error = error.localizedDescription }
         await refresh()
     }
+
+    /// A local profile: an offline username with a skin of the player's own, created with no sign-in
+    func createLocalProfile(name: String, skin: String?) async -> Bool {
+        var arguments = ["java-profile-create", "--name", name]
+        if let skin, !skin.isEmpty { arguments += ["--skin", skin] }
+        do {
+            _ = try await request(arguments, as: JavaAccount.self)
+            error = nil
+            await refresh()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    /// A local profile's new username and/or skin; `clearSkin` drops the one it has when none replaces it
+    func editLocalProfile(_ account: JavaAccount, name: String, skin: String?, clearSkin: Bool) async -> Bool {
+        var arguments = ["java-profile-edit", "--profile", account.id, "--name", name]
+        if let skin, !skin.isEmpty { arguments += ["--skin", skin] }
+        else if clearSkin { arguments.append("--no-skin") }
+        do {
+            _ = try await request(arguments, as: JavaAccount.self)
+            error = nil
+            await refresh()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Remove a local profile: its username and skin go, installations and worlds stay
+    func deleteLocalProfile(_ account: JavaAccount) async {
+        let alert = NSAlert()
+        alert.messageText = "Remove local profile “" + account.name + "”?"
+        alert.informativeText = "Its username and skin are removed. Installations, worlds and settings stay as they are."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do { _ = try await data(["java-profile-delete", "--profile", account.id]) }
+        catch { self.error = error.localizedDescription }
+        await refresh()
+    }
 }
 
 extension LauncherModel {
@@ -490,12 +591,80 @@ extension LauncherModel {
     }
 }
 
-/// A Java player's portrait: their initial on the launcher's tile (Java skins aren't fetched yet).
+/// A Java player's portrait: a local profile's own skin from disk (with its hat layer), the face fetched by a
+/// signed-in account's profile UUID, or their initial until it loads or when it can't be fetched.
 struct JavaPortrait: View {
     let name: String
+    var uuid: String? = nil
+    /// a local profile's skin PNG on disk: its face, with no fetch (its offline UUID has no face to fetch)
+    var skinPath: String? = nil
     var size: CGFloat = 34
+    @State private var face: NSImage?
+
     var body: some View {
-        PlayerPortrait(name: name, size: size)
+        Group {
+            if let skinPath, let local = LauncherImages.load(skinPath, skin: true) {
+                // the same ring PlayerPortrait draws, from the file's own pixels
+                Image(nsImage: local).resizable().interpolation(.none)
+                    .frame(width: size * 0.77, height: size * 0.77)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.1, style: .continuous))
+                    .padding(size * 0.115)
+                    .background(LauncherTheme.frame, in: RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            } else if let face = face ?? JavaSkinFace.cached(uuid) {
+                // the same ring PlayerPortrait draws, with the face's pixels kept sharp
+                Image(nsImage: face).resizable().interpolation(.none)
+                    .frame(width: size * 0.77, height: size * 0.77)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.1, style: .continuous))
+                    .padding(size * 0.115)
+                    .background(LauncherTheme.frame, in: RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            } else {
+                PlayerPortrait(name: name, size: size)
+            }
+        }
+        .accessibilityLabel(name)
+        .task(id: uuid) { face = await JavaSkinFace.load(uuid) }
+    }
+}
+
+/// Java skins' faces from mc-heads.net (Crafatar when it doesn't answer), by the account's profile UUID: the face and
+/// its hat layer, scaled without smoothing. Kept for the session; URLSession's cache keeps them across launches.
+@MainActor
+enum JavaSkinFace {
+    private static var faces: [String: NSImage] = [:]
+    private static var loading: [String: Task<NSImage?, Never>] = [:]
+
+    /// the profile UUID as 32 hex digits, or nil for anything else
+    static func key(_ uuid: String?) -> String? {
+        guard let uuid else { return nil }
+        let hex = uuid.replacingOccurrences(of: "-", with: "").lowercased()
+        return hex.count == 32 && hex.allSatisfy(\.isHexDigit) ? hex : nil
+    }
+
+    static func cached(_ uuid: String?) -> NSImage? { key(uuid).flatMap { faces[$0] } }
+
+    static func load(_ uuid: String?) async -> NSImage? {
+        guard let key = key(uuid) else { return nil }
+        if let face = faces[key] { return face }
+        let task = loading[key] ?? Task { await fetch(key) }
+        loading[key] = task
+        let face = await task.value
+        loading[key] = nil
+        if let face { faces[key] = face }
+        return face
+    }
+
+    private static func fetch(_ key: String) async -> NSImage? {
+        for address in ["https://mc-heads.net/avatar/" + key + "/128", "https://crafatar.com/avatars/" + key + "?size=128&overlay"] {
+            guard let url = URL(string: address) else { continue }
+            var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
+            request.setValue("Blockintosh", forHTTPHeaderField: "User-Agent")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  (response.mimeType ?? "").hasPrefix("image/"),
+                  let image = NSImage(data: data), image.isValid else { continue }
+            return image
+        }
+        return nil
     }
 }
 
@@ -580,16 +749,28 @@ struct JavaPlayPage: View {
 
     @ViewBuilder private var playButton: some View {
         if let progress = java.progress, progress.type == "download-progress" {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(progressTitle(progress)).font(.system(size: 12, weight: .heavy))
-                ProgressView(value: fraction(progress)).progressViewStyle(.linear).tint(LauncherTheme.mint)
-                Text(progressDetail(progress)).font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).monospacedDigit()
-            }.padding(.horizontal, 14).frame(width: 236, height: 52)
-                .background(LauncherTheme.header, in: RoundedRectangle(cornerRadius: 3))
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(progress.progressTitle).font(.system(size: 12, weight: .heavy))
+                    ProgressView(value: progress.fraction).progressViewStyle(.linear).tint(LauncherTheme.mint)
+                    Text(progress.progressDetail).font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).monospacedDigit()
+                }.padding(.horizontal, 14).frame(width: 236, height: 52)
+                    .background(LauncherTheme.header, in: RoundedRectangle(cornerRadius: 3))
+                // a launch's downloads: a red Cancel beside them
+                if java.canCancelLaunch || java.cancellingLaunch {
+                    LaunchCancelButton(cancelling: java.cancellingLaunch, status: progress.progressTitle, large: true, compact: true,
+                                       action: java.cancelLaunch)
+                }
+            }
+        } else if java.canCancelLaunch || java.cancellingLaunch {
+            // waiting on the launch: Play becomes a red Cancel
+            LaunchCancelButton(cancelling: java.cancellingLaunch, status: (java.operation ?? "Starting") + "…", large: true,
+                               action: java.cancelLaunch)
         } else if java.running {
+            // The game is open: Play becomes Stop, red whatever the theme, as the other games' are
             Button { java.stop() } label: {
-                HStack(spacing: 10) { Image(systemName: "stop.fill"); Text("STOP") }.frame(width: 236, height: 52)
-            }.buttonStyle(PlayButtonStyle()).help("Quit Minecraft (it saves first)")
+                Text("STOP").frame(width: 236, height: 52)
+            }.buttonStyle(PlayButtonStyle(stop: true)).help("Quit Minecraft (it saves first)")
         } else if java.instances.isEmpty {
             Button { navigate(.builds) } label: { Text("NEW INSTALLATION").frame(width: 236, height: 52) }
                 .buttonStyle(PlayButtonStyle())
@@ -621,36 +802,42 @@ struct JavaPlayPage: View {
             HStack(spacing: 10) {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(account.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text("Java Edition").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
+                    Text(account.local ? "Local profile" : "Java Edition")
+                        .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
                 }
-                JavaPortrait(name: account.name)
+                // a local profile wears its own skin file; its offline UUID has no face to fetch
+                JavaPortrait(name: account.name, uuid: account.local ? nil : account.uuid,
+                             skinPath: account.local ? account.skin : nil)
             }.accessibilityElement(children: .combine)
         } else {
-            Button("Sign in to Java Edition") { navigate(.accounts) }
+            Button("Sign in or create a local profile") { navigate(.accounts) }
                 .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(LauncherTheme.mint)
         }
     }
+}
 
-    private func fraction(_ event: JavaEvent) -> Double {
-        guard let total = event.totalBytes, total > 0, let done = event.completedBytes else { return event.phase == "complete" ? 1 : 0 }
+/// A java-* download's progress, as both looks' Play pages show it.
+extension JavaEvent {
+    var fraction: Double {
+        guard let total = totalBytes, total > 0, let done = completedBytes else { return phase == "complete" ? 1 : 0 }
         return min(1, Double(done) / Double(total))
     }
 
-    private func progressTitle(_ event: JavaEvent) -> String {
-        switch event.phase {
-        case "downloading": "DOWNLOADING \(Int(fraction(event) * 100))%"
-        case "java": "DOWNLOADING JAVA \(Int(fraction(event) * 100))%"
+    var progressTitle: String {
+        switch phase {
+        case "downloading": "DOWNLOADING \(Int(fraction * 100))%"
+        case "java": "DOWNLOADING JAVA \(Int(fraction * 100))%"
         case "natives": "PREPARING LIBRARIES"
         case "complete": "INSTALLED"
         default: "PREPARING"
         }
     }
 
-    private func progressDetail(_ event: JavaEvent) -> String {
-        guard let total = event.totalBytes, total > 0 else { return "Reading Minecraft’s version files…" }
+    var progressDetail: String {
+        guard let total = totalBytes, total > 0 else { return "Reading Minecraft’s version files…" }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(clamping: event.completedBytes ?? 0)) + " of " +
+        return formatter.string(fromByteCount: Int64(clamping: completedBytes ?? 0)) + " of " +
             formatter.string(fromByteCount: Int64(clamping: total))
     }
 }
@@ -747,6 +934,8 @@ struct JavaInstanceSheet: View {
     @State private var snapshots = false
     @State private var old = false
     @State private var memory = 4096.0
+    /// the memory in Settings, as the other launchers' "use the default" (CurseForge's system memory settings)
+    @State private var defaultMemory = true
     @State private var renderer = "winemetalgl"
     @State private var customSize = false
     @State private var width = "1280"
@@ -823,13 +1012,18 @@ struct JavaInstanceSheet: View {
                     if let version = selectedVersion, !version.winemetalgl {
                         LauncherNote("Minecraft " + version.id + " uses LWJGL 2, so it plays with Apple’s OpenGL.")
                     }
-                    LabeledContent("Memory") {
-                        HStack {
-                            Slider(value: $memory, in: 1024...memoryLimit, step: 512)
-                            Text(String(format: "%.1f GB", memory / 1024)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                    Toggle("Memory from Settings (" + String(format: "%.1f GB", Double(java.settings?.memory ?? 4096) / 1024) + ")",
+                           isOn: $defaultMemory)
+                    if !defaultMemory {
+                        LabeledContent("Memory") {
+                            HStack {
+                                Slider(value: $memory, in: 1024...memoryLimit, step: 512)
+                                Text(String(format: "%.1f GB", memory / 1024)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                            }
                         }
                     }
                     Toggle("Custom window size", isOn: $customSize)
+                        .help("Off: the window size or full screen in Settings")
                     if customSize {
                         HStack {
                             TextField("Width", text: $width).frame(width: 80)
@@ -839,7 +1033,9 @@ struct JavaInstanceSheet: View {
                     }
                     Picker("Account", selection: $account) {
                         Text("Selected Java account").tag(String?.none)
-                        ForEach(java.accounts.accounts) { item in Text(item.name).tag(String?.some(item.id)) }
+                        ForEach(java.accounts.accounts) { item in
+                            Text(item.name + (item.local ? " (local)" : "")).tag(String?.some(item.id))
+                        }
                     }
                     TextField("Java arguments", text: $jvmArguments, prompt: Text("-XX:+UseG1GC …"))
                         .font(.system(size: 11, design: .monospaced))
@@ -865,11 +1061,14 @@ struct JavaInstanceSheet: View {
                 sodium = (instance.addons ?? []).contains("sodium"); iris = (instance.addons ?? []).contains("iris")
                 pins = instance.addonVersions ?? [:]
                 loaderVersion = instance.loaderVersion
-                memory = Double(instance.memory ?? 4096); renderer = instance.renderer ?? "winemetalgl"
+                defaultMemory = instance.memory == nil
+                memory = Double(instance.memory ?? java.settings?.memory ?? 4096); renderer = instance.renderer ?? "winemetalgl"
                 if let w = instance.width, let h = instance.height { customSize = true; width = String(w); height = String(h) }
                 jvmArguments = (instance.jvmArguments ?? []).joined(separator: " ")
                 account = instance.account
             }
+            await java.loadSettings()
+            if instance?.memory == nil { memory = Double(java.settings?.memory ?? 4096) }
             await java.loadVersions(snapshots: snapshots, old: old)
             if game.isEmpty { game = java.latestRelease ?? java.versions.first?.id ?? "" }
             if name.isEmpty { name = "Minecraft " + game }
@@ -955,7 +1154,7 @@ struct JavaInstanceSheet: View {
             if customSize && (size.0 == nil || size.1 == nil) { message = "Enter the window size in pixels."; return }
             let arguments = jvmArguments.split(separator: " ").map(String.init)
             if await java.save(instance, name: trimmed, game: game, loader: loader, loaderVersion: loaderVersion,
-                               addons: addons, addonVersions: chosenPins, memory: Int(memory), renderer: renderer, width: size.0, height: size.1,
+                               addons: addons, addonVersions: chosenPins, memory: defaultMemory ? nil : Int(memory), renderer: renderer, width: size.0, height: size.1,
                                jvmArguments: arguments, account: account) {
                 dismiss()
             } else { message = java.error }
@@ -969,10 +1168,12 @@ struct JavaInstanceSheet: View {
 // MARK: - Accounts
 
 /// Java Edition's sign-ins, on the Accounts page: Mojang accepts only its own launcher's Microsoft client, so Java
-/// Edition signs in apart from Bedrock (with a code at microsoft.com/link), and shows which Bedrock account is the same.
+/// Edition signs in apart from Bedrock (with a code at microsoft.com/link), and shows which Bedrock account is the
+/// same. A local profile is the other way in: a username and a skin, with no sign-in at all.
 struct JavaAccountsPanel: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
+    @State private var creatingLocal = false
 
     var body: some View {
         LauncherPanel(title: "JAVA EDITION") {
@@ -996,16 +1197,106 @@ struct JavaAccountsPanel: View {
                 }
                 Button(java.accounts.accounts.isEmpty ? "SIGN IN TO JAVA EDITION" : "ADD JAVA ACCOUNT") { java.signIn() }
                     .buttonStyle(MintButtonStyle())
+                Button("CREATE LOCAL PROFILE") { creatingLocal = true }
+                    .buttonStyle(LauncherButtonStyle())
                 LauncherToggle(title: "Play offline when Microsoft can’t be reached",
                                detail: "Without a connection, an account that has signed in here plays downloaded installations offline: singleplayer and LAN work, online servers don’t.",
                                isOn: Binding(get: { java.accounts.offline }, set: { on in Task { await java.setOffline(on) } }))
                 LauncherNote("Java Edition signs in with the Microsoft account that owns it, using a code at microsoft.com/link. Only a renewable sign-in is kept, in your Keychain.")
+                LauncherNote("A local profile plays with no sign-in at all: a username and a skin of your own, for installations from other launchers, singleplayer and LAN. Servers that check accounts turn it away.")
                 if let error = java.error { LauncherNote(error) }
             }
         }
+        .sheet(isPresented: $creatingLocal) { JavaLocalProfileSheet(account: nil) }
         .task {
             java.attach(model)
             await java.refresh()
         }
+    }
+}
+
+/// Creating or editing a local profile: its username, and a skin PNG of the player's own (kept under
+/// DATA/java/skins, shown on the account tiles — the game shows it where skins come from local files).
+struct JavaLocalProfileSheet: View {
+    @ObservedObject private var java = JavaEditionModel.shared
+    @Environment(\.dismiss) private var dismiss
+    let account: JavaAccount?
+
+    @State private var name = ""
+    @State private var chosenSkin: String?
+    @State private var storedSkin: String?
+    @State private var originalSkin: String?
+    @State private var message: String?
+    @State private var saving = false
+
+    private var skinPath: String? { chosenSkin ?? storedSkin }
+    private var validName: Bool { name.range(of: "^[A-Za-z0-9_]{1,16}$", options: .regularExpression) != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(account == nil ? "Local profile" : "Edit local profile").font(.system(size: 18, weight: .bold))
+            HStack(alignment: .top, spacing: 14) {
+                PlayerPortrait(name: name.isEmpty ? "?" : name, imagePath: skinPath, skin: skinPath != nil, size: 54)
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("Username", text: $name, prompt: Text("Steve"))
+                    LauncherNote("1–16 letters, numbers or underscores: the name the game plays as.")
+                }
+            }
+            HStack(spacing: 10) {
+                Button(skinPath == nil ? "CHOOSE SKIN…" : "CHANGE SKIN…") { chooseSkin() }
+                    .buttonStyle(LauncherButtonStyle())
+                if skinPath != nil {
+                    Button("Remove skin") { chosenSkin = nil; storedSkin = nil }.buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+            LauncherNote("A local profile plays with no Microsoft sign-in: installations from other launchers, "
+                         + "singleplayer and LAN. Servers that check accounts turn it away. The skin is kept with "
+                         + "the profile and shown here; in the game it appears where skins come from local files, "
+                         + "such as skin mods.")
+            if let message { LauncherNote(message) }
+            HStack {
+                Spacer(minLength: 0)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(account == nil ? "Create" : "Save") { Task { await save() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || !validName)
+            }
+        }
+        .padding(22).frame(width: 480)
+        .task {
+            if let account {
+                name = account.name
+                originalSkin = account.local ? account.skin : nil
+                storedSkin = originalSkin
+            }
+        }
+    }
+
+    private func chooseSkin() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png]
+        panel.message = "Choose a Minecraft skin: a PNG, 64×64 or the classic 64×32."
+        panel.prompt = "Choose Skin"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        chosenSkin = url.path
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let ok: Bool
+        if let account {
+            let removed = originalSkin != nil && skinPath == nil
+            ok = await java.editLocalProfile(account, name: trimmed, skin: chosenSkin, clearSkin: removed)
+        } else {
+            ok = await java.createLocalProfile(name: trimmed, skin: chosenSkin)
+        }
+        if ok { dismiss() } else { message = java.error }
     }
 }

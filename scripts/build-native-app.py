@@ -318,8 +318,53 @@ elif args.test_base_app:
                  for path in sorted(backend.rglob('*')) if path.is_file() and not path.is_symlink() and path.name != 'payload-sha256.json'}
     (backend / 'payload-sha256.json').write_text(json.dumps(inventory, indent=2) + '\n')
 else:
+    # Unified sign-in (0.7.0+) as production ships it: the vault, engine and core in the packaged backend with
+    # blockintosh-core's corresponding source, and no Xodus (the pre-0.7.0 credential owner) left behind as an
+    # unnoticed fallback. Production (build-beta-app.py) requires these programs; --legacy-auth keeps the
+    # separate Store and Xbox sign-in.
+    unified_products = all((ROOT / 'artifacts/unified-auth' / name).is_file()
+                           for name in ('BlockintoshAuth', 'blockintosh-engine', 'blockintosh-core',
+                                        'source/blockintosh-source.json'))
+    if not unified_products and not args.legacy_auth:
+        raise SystemExit('Missing unified sign-in programs in artifacts/unified-auth; build them first:\n'
+                         '  python3 -B scripts/build-static-openssl.py\n'
+                         '  python3 -B scripts/build-unified-auth.py --stage-only\n'
+                         '  python3 -B scripts/build-unified-auth.py --build-staged --ad-hoc\n'
+                         '(or pass --legacy-auth for the separate Store and Xbox sign-in.)')
     subprocess.run([sys.executable, str(ROOT / 'scripts/package-native-backend.py'), str(bundle / 'Resources/backend'),
                     '--runtime-source', str(args.runtime_source), '--python-source', str(args.python_source)], env=env, check=True)
+    if unified_products and not args.legacy_auth:
+        # Staged after package-native-backend.py returns, as production does: its relocate_libraries ad-hoc
+        # re-signs the Mach-O files it processes, which would clobber these signatures.
+        backend = bundle / 'Resources/backend'
+        unified = backend / 'artifacts/unified-auth'
+        unified.mkdir(parents=True, exist_ok=True)
+        for name in ('BlockintoshAuth', 'blockintosh-engine', 'blockintosh-core'):
+            shutil.copy2(ROOT / 'artifacts/unified-auth' / name, unified / name)
+        # GPL-3.0 corresponding source for blockintosh-core, without its build tree or VCS metadata.
+        shutil.rmtree(backend / 'sources/blockintosh-core', ignore_errors=True)
+        shutil.copytree(ROOT / 'artifacts/unified-auth/source', backend / 'sources/blockintosh-core',
+                        ignore=shutil.ignore_patterns('target', '.git', '.DS_Store'))
+        (backend / 'upstream/xodus/target/release/xodus-cli').unlink(missing_ok=True)
+        # build-unified-auth.py leaves the engine ad-hoc for release signing to sign; here, its fixed identifier
+        # with this Mac's identity, as release signing gives it (sign_release_app.KEYCHAIN_CLIENTS), so its
+        # sign-in data and Keychain trust don't change with every build.
+        from build_signing import identity as signing_identity
+        subprocess.run(['/usr/bin/codesign', '--force', '--sign', signing_identity(), '--identifier', 'blockintosh-engine',
+                        str(unified / 'blockintosh-engine')], check=True, capture_output=True)
+        manifest = json.loads((backend / 'bundle.json').read_text())
+        manifest.update(unifiedAuth=True, unifiedAuthProtocol=1)
+        (backend / 'bundle.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        inventory = {path.relative_to(backend).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in sorted(backend.rglob('*')) if path.is_file() and not path.is_symlink()
+                     and path.name != 'payload-sha256.json'}
+        (backend / 'payload-sha256.json').write_text(json.dumps(inventory, indent=2) + '\n')
+        # The "One sign-in for Store + Xbox" toggle (LauncherPages.swift gates on BlockintoshUnifiedAuth) and
+        # the Bluetooth description the passkey lookup needs; production apps carry the same pair.
+        info.update(BlockintoshUnifiedAuth=True,
+                    NSBluetoothAlwaysUsageDescription='Blockintosh uses Bluetooth to find your phone when you sign in to '
+                                                      'Microsoft with a passkey saved on it.')
+        (bundle / 'Info.plist').write_bytes(plistlib.dumps(info))
 subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(bundle.parent)], check=True)
 subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(bundle.parent)], check=True)
 if output.exists():

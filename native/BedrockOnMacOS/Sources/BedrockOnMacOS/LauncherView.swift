@@ -208,7 +208,9 @@ struct LauncherView: View {
             case .mods: JavaContentPage(kind: "mod", navigate: navigate).environmentObject(model).id("mod")
             case .resourcePacks: JavaContentPage(kind: "resourcepack", navigate: navigate).environmentObject(model).id("resourcepack")
             case .shaders: JavaContentPage(kind: "shader", navigate: navigate).environmentObject(model).id("shader")
-            default: JavaPlayPage(navigate: navigate).environmentObject(model)
+            default:
+                if classic { ClassicJavaPage(navigate: navigate).environmentObject(model) }
+                else { JavaPlayPage(navigate: navigate).environmentObject(model) }
             }
         } else if game.hasMods && page == .mods {
             DungeonsModsPage(game: game).environmentObject(model)

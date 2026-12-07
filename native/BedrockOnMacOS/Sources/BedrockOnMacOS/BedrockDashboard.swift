@@ -85,6 +85,10 @@ struct BedrockDashboard: View {
                         Text("STOP").frame(width: 236, height: 52)
                     }.buttonStyle(PlayButtonStyle(stop: true))
                         .help("Stop Minecraft now (Cmd+Opt+Q)")
+                } else if model.canCancelLaunch(nil) || model.cancellingLaunch(nil) {
+                    // waiting on the launch: Play becomes a red Cancel
+                    LaunchCancelButton(cancelling: model.cancellingLaunch(nil), status: model.status, large: true,
+                                       action: model.cancelLaunch)
                 } else {
                     Button(action: model.play) {
                         HStack(spacing: 10) {

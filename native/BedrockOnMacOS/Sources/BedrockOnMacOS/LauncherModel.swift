@@ -436,6 +436,51 @@ final class LauncherModel: ObservableObject {
             dungeonsRunning.remove(game.rawValue)
         }
     }
+    /// The red Cancel on Play while the player waits on a launch. Checks still under way are dropped. Once the launch
+    /// process runs it's interrupted, and what it started is stopped as Stop would (stop-game or dungeons-stop, which
+    /// end the Wine session of the game's prefixes, and the launch then finishes as a quit), again until everything
+    /// the launch started has exited: a step that was still preparing doesn't start the game afterwards.
+    func cancelLaunch() {
+        guard launchPending, busy, !running, !cancellingLaunch else { return }
+        let game = launchGame
+        if let game, dungeonsRunning.contains(game) { return }
+        launchAttempt += 1
+        launchPending = false
+        guard let task = process, task.isRunning else {
+            busy = false; launchGame = nil
+            status = "Launch cancelled"
+            appendLog("Launch cancelled.\n")
+            return
+        }
+        cancellingLaunch = true; cancelledLaunch = task
+        status = "Cancelling the launch…"
+        appendLog("Cancelling the launch…\n")
+        let stop = game.map { ["dungeons-stop", "--game", $0] } ?? ["stop-game"]
+        Task {
+            var tree = await Task.detached { LaunchProcessTree.tree([task.processIdentifier]) }.value
+            task.interrupt()
+            let started = Date()
+            while !tree.isEmpty {
+                _ = try? await backendOutput(stop)
+                try? await Task.sleep(for: .seconds(1))
+                let known = tree
+                tree = await Task.detached { LaunchProcessTree.tree(known) }.value
+                let waited = Date().timeIntervalSince(started)
+                if waited > 10, task.isRunning { task.terminate() }
+                if waited > 45 {
+                    for pid in tree { kill(pid, SIGKILL) }
+                    appendLog("The launch didn't stop by itself; it was ended.\n")
+                    break
+                }
+            }
+            cancelledLaunch = nil; cancellingLaunch = false; launchGame = nil
+            busy = false
+            status = "Launch cancelled"
+            appendLog("Launch cancelled.\n")
+            if game != nil { await refreshDungeons() }
+            await refresh()
+        }
+    }
     @Published private(set) var gameSession: GameSessionStatus?
     @Published private var richGameActivity: RichGameActivity?
     @Published private var remoteGameStarted: Date?
@@ -486,6 +531,18 @@ final class LauncherModel: ObservableObject {
     @Published var videoAvailable = false
     private var process: Process?
     private var outputPipe: Pipe?
+    /// A game launch the player is waiting on (Play pressed, the game not open yet): Play becomes a red Cancel.
+    /// launchGame is the Dungeons game launching (nil for Bedrock); launchAttempt changes when one is cancelled, so the
+    /// checks still under way drop their result.
+    @Published private(set) var launchPending = false
+    @Published private(set) var launchGame: String?
+    @Published private(set) var cancellingLaunch = false
+    private var launchAttempt = 0
+    /// The launch process a Cancel interrupted: its exit is the cancel, not a failure
+    private var cancelledLaunch: Process?
+    /// Cancel for a game's Play button: Bedrock's (nil) or a Dungeons game's
+    func canCancelLaunch(_ game: String?) -> Bool { launchPending && busy && !running && launchGame == game && !cancellingLaunch }
+    func cancellingLaunch(_ game: String?) -> Bool { cancellingLaunch && launchGame == game }
     private var polling: Task<Void, Never>?
     var canOperate: Bool { !busy && !running && arkeSettingsNotice == nil && !arkeSettingsWarningPresented }
     var selectedBuild: InstalledBuild? { installed.first { $0.path == selectedPath } }
@@ -927,6 +984,10 @@ final class LauncherModel: ObservableObject {
 
     func run(_ arguments: [String], label: String, environment: [String: String] = [:]) {
         guard !busy else { return }
+        launchPending = ["play", "dungeons-play"].contains(arguments.first ?? "")
+        launchGame = arguments.first == "dungeons-play"
+            ? arguments.firstIndex(of: "--game").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil } : nil
+        let attempt = launchAttempt
         guard ["play", "setup", "repair", "download"].contains(arguments.first ?? "") else {
             runOperation(arguments, label: label, environment: environment)
             return
@@ -937,11 +998,13 @@ final class LauncherModel: ObservableObject {
                 let backendIndex = arguments.firstIndex(of: "--graphics-backend")
                 let backend = backendIndex.flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil } ?? graphicsBackend
                 let check = try await request(["runtime-check", "--graphics-backend", backend], as: RuntimeCheck.self)
+                guard attempt == launchAttempt else { return }   // cancelled
                 guard check.ready else { throw NSError(domain: "Runtime", code: 1, userInfo: [NSLocalizedDescriptionKey: "Runtime requirements are not ready."]) }
                 busy = false
                 runOperation(arguments, label: label)
             } catch {
-                busy = false; status = "Runtime requirements not met"
+                guard attempt == launchAttempt else { return }
+                busy = false; launchPending = false; status = "Runtime requirements not met"
                 versionChangeContext = nil; versionChangeBuild = nil
                 self.error = error.localizedDescription
                 appendLog(error.localizedDescription + "\n")
@@ -1004,11 +1067,14 @@ final class LauncherModel: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     self.process = nil
-                    self.busy = false
+                    self.launchPending = false
                     self.discordLaunching = false
                     self.discordInstalling = false
                     self.discordEditor = false
                     if !self.running { self.discordGameStartedAt = nil }
+                    // a cancelled launch: the Cancel finishes up (what the launch left running) and says so
+                    if self.cancelledLaunch === completed { self.updateDiscordPresence(); return }
+                    self.busy = false
                     self.status = completed.terminationStatus == 0 ? "Completed" : "Operation failed (exit \(completed.terminationStatus))"
                     if completed.terminationStatus != 0 { self.error = "The operation failed (exit \(completed.terminationStatus)). See Activity for details." }
                     await self.refresh()
@@ -1018,7 +1084,7 @@ final class LauncherModel: ObservableObject {
             process = task
             try task.run()
         } catch {
-            busy = false
+            busy = false; launchPending = false
             versionChangeContext = nil; versionChangeBuild = nil
             buildDownload = nil
             gptk3Download = nil
@@ -1278,6 +1344,8 @@ final class LauncherModel: ObservableObject {
         let backend = runtime == Self.fexEngineID || intelBuild ? graphicsBackend : metalFX.gptk3
             ? "d3dmetal-gptk3" : (directConfiguration?["graphicsBackend"] as? String ?? graphicsBackend)
         busy = true; status = "Checking Microsoft Store sign-in…"
+        launchPending = true; launchGame = nil
+        let attempt = launchAttempt
         Task {
             do {
                 if metalFX.enabled {
@@ -1289,10 +1357,12 @@ final class LauncherModel: ObservableObject {
                     }
                 }
                 let check = try await request(["launch-check", "--game-dir", game, "--graphics-backend", backend], as: LaunchCheck.self)
+                guard attempt == launchAttempt else { return }   // cancelled
                 busy = false
-                guard profile == selectedProfileID, game == selectedPath, runtime == engine else { return }
+                guard profile == selectedProfileID, game == selectedPath, runtime == engine else { launchPending = false; return }
                 store = check.store
                 if !check.ready {
+                    launchPending = false
                     status = "Microsoft Store sign-in required"
                     storeLaunchPrompt = StoreLaunchPrompt(profileID: profile, scope: check.storeScope, accountName: check.accountName)
                     return
@@ -1310,12 +1380,14 @@ final class LauncherModel: ObservableObject {
                 if tripleBuffering { args.append("--triple-buffering") }
                 busy = true; status = "Preparing launch settings…"
                 let arke = try await request(["arke-prepare", "--game-dir", game, "--graphics-backend", backend], as: ArkePreparation.self)
+                guard attempt == launchAttempt else { return }
                 busy = false
-                guard profile == selectedProfileID, game == selectedPath, runtime == engine else { return }
+                guard profile == selectedProfileID, game == selectedPath, runtime == engine else { launchPending = false; return }
                 // Arke's settings were just saved: reload them, so Settings shows what this launch uses
                 if !arke.changes.isEmpty { await refresh() }
                 let label = editor ? "Starting The Editor" : "Starting Minecraft"
                 if let notice = arke.notice {
+                    launchPending = false
                     pendingArkeLaunch = (arkeLaunchContext, args, label)
                     arkeSettingsMessage = nil
                     arkeSettingsNotice = ArkeSettingsPresentation(notice: notice, profileName: selectedProfileName,
@@ -1325,7 +1397,8 @@ final class LauncherModel: ObservableObject {
                 }
                 run(args, label: label)
             } catch {
-                busy = false
+                guard attempt == launchAttempt else { return }
+                busy = false; launchPending = false
                 status = "Could not prepare Minecraft"
                 self.error = error.localizedDescription
             }
@@ -1879,4 +1952,37 @@ final class LauncherModel: ObservableObject {
     }
     func reveal(_ path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
     func copyLog() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(log, forType: .string) }
+}
+
+/// The processes a launch started, found by parent: a cancelled launch waits for all of them to exit.
+enum LaunchProcessTree {
+    /// these processes, those still running, and every process they started (and those started)
+    nonisolated static func tree(_ roots: Set<pid_t>) -> Set<pid_t> {
+        let parents = parents()
+        var tree = roots.filter { parents[$0] != nil }
+        var grew = true
+        while grew {
+            grew = false
+            for (pid, parent) in parents where tree.contains(parent) && !tree.contains(pid) {
+                tree.insert(pid); grew = true
+            }
+        }
+        return tree
+    }
+
+    /// every running process's parent (zombies left out)
+    private nonisolated static func parents() -> [pid_t: pid_t] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0 else { return [:] }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var processes = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 32)
+        size = processes.count * stride
+        guard sysctl(&mib, 4, &processes, &size, nil, 0) == 0 else { return [:] }
+        var parents: [pid_t: pid_t] = [:]
+        for process in processes.prefix(size / stride) where Int32(process.kp_proc.p_stat) != SZOMB {
+            parents[process.kp_proc.p_pid] = process.kp_eproc.e_ppid
+        }
+        return parents
+    }
 }

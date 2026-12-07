@@ -2,7 +2,7 @@
 
 DATA/java/instances/<id>/instance.json holds the settings; DATA/java/instances/<id>/minecraft is the game directory
 (saves, mods, resourcepacks, shaderpacks, config, logs, screenshots). Instances are apart from Bedrock profiles;
-they share the launcher's accounts.
+they share the launcher's accounts — a Microsoft sign-in or a local profile (launcher_java_auth).
 """
 import json
 import shutil
@@ -15,11 +15,10 @@ import launcher_java_addons as addons_
 import launcher_java_glue as glue
 import launcher_java_linked as linked_
 import launcher_java_meta as meta
+import launcher_java_settings as settings_
 
 INSTANCES = meta.JAVA / 'instances'
 LOADERS = ('vanilla', 'fabric', 'quilt')
-MEMORY = (1024, 65536)
-DEFAULT_MEMORY = 4096
 LIMIT = 64 * 1024
 
 
@@ -62,21 +61,11 @@ def _checked(record):
     record['addonVersions'] = addons_.checked_versions(record.get('addonVersions'), record['addons'])
     if record['loader'] != 'vanilla':
         meta.checked_version_id(record.get('loaderVersion') or '')
-    memory = int(record.get('memory') or DEFAULT_MEMORY)
-    if not MEMORY[0] <= memory <= MEMORY[1]:
-        raise RuntimeError('Memory must be between 1 and 64 GB.')
-    record['memory'] = memory
+    # none: the memory in Java settings (launcher_java_settings)
+    record['memory'] = settings_.checked_memory(record['memory']) if record.get('memory') is not None else None
     if record.get('renderer', glue.DEFAULT) not in glue.RENDERERS:
         raise RuntimeError('Unknown renderer.')
-    arguments = record.get('jvmArguments') or []
-    if not isinstance(arguments, list) or not all(isinstance(a, str) and len(a) < 1024 for a in arguments) or len(arguments) > 64:
-        raise RuntimeError('The Java arguments could not be read.')
-    for argument in arguments:
-        # the launcher's own: classpath, natives, OpenGL library and log config come from the launch, not settings
-        if argument.split('=', 1)[0] in ('-cp', '-classpath', '-Djava.library.path', '-Dorg.lwjgl.opengl.libname',
-                                          '-Dorg.lwjgl.glfw.libname', '-Dorg.lwjgl.sdl.libname',
-                                          '-Dlog4j.configurationFile') or argument.startswith('-Xmx'):
-            raise RuntimeError(argument.split('=', 1)[0] + ' is set by Blockintosh; remove it from the Java arguments.')
+    record['jvmArguments'] = settings_.checked_arguments(record.get('jvmArguments') or [])
     linked = record.get('linked')
     if linked is not None and not (isinstance(linked, dict) and isinstance(linked.get('path'), str)
                                    and Path(linked['path']).is_absolute() and isinstance(linked.get('source'), str)):
@@ -147,7 +136,7 @@ def create(name, game, loader='vanilla', loader_version=None, addons=None, addon
     identifier = str(uuid.uuid4())
     record = write({'id': identifier, 'name': _name(name), 'game': game, 'loader': loader,
                     'loaderVersion': loader_version if loader != 'vanilla' else None, 'created': int(time.time()),
-                    'lastPlayed': None, 'memory': DEFAULT_MEMORY, 'renderer': glue.DEFAULT, 'jvmArguments': [],
+                    'lastPlayed': None, 'memory': None, 'renderer': glue.DEFAULT, 'jvmArguments': [],
                     'width': None, 'height': None, 'account': None, 'playtime': 0, 'addons': list(addons or []),
                     'addonVersions': dict(addon_versions or {})})
     game_directory(identifier).mkdir(parents=True, exist_ok=True)
@@ -219,7 +208,7 @@ def _linked_record(found, record=None):
     if record is None:
         return {'id': linked_.identifier(key), 'name': _name(found['name']), 'game': found['game'],
                 'loader': found['loader'], 'loaderVersion': loader_version if found['loader'] != 'vanilla' else None,
-                'created': int(time.time()), 'lastPlayed': None, 'memory': found.get('memory') or DEFAULT_MEMORY,
+                'created': int(time.time()), 'lastPlayed': None, 'memory': found.get('memory') or None,
                 'renderer': glue.DEFAULT, 'jvmArguments': [], 'width': None, 'height': None, 'account': None,
                 'playtime': 0, 'addons': [], 'addonVersions': {},
                 'linked': {'source': found['source'], 'path': found['path'], 'origin': found['origin'], 'key': key, 'seen': seen}}

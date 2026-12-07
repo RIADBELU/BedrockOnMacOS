@@ -64,6 +64,23 @@ IDs, and only when SDL can provide the mapped pad: if the engine has no SDL, or 
 Touchpad gestures, gyro, adaptive triggers, controller audio and PlayStation button artwork aren't supported. Rumble
 comes from Wine's SDL support and hasn't been hardware-tested here.
 
+## Nintendo controllers
+
+SDL's Switch driver handles the Switch Pro Controller, Joy-Con (a left and right pair is played as one pad), the
+charging grip and the Switch Online SNES, N64 and Genesis controllers, and maps them to Xbox controls **by position**:
+the bottom face button is A, the right one B, the left one X and the top one Y, as on an Xbox pad. On a Switch pad
+that means the button printed B presses A, and the button printed A presses B, so the button where the game's prompt
+shows it is the one that works. ZL/ZR are the triggers, − is Back, + is Start and Home is Guide.
+
+SDL 2 maps Nintendo pads by the printed letters unless told otherwise, which put every face button on the job of the
+one beside it; the launcher sets `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0`. To keep the letters instead (A presses A),
+start Blockintosh with `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=1`. Setting `SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS=0` plays
+each Joy-Con as a pad of its own.
+
+As with Sony pads, the launcher turns Wine's raw HID off for Nintendo's product IDs when SDL can provide the mapped
+pad, so the game only sees the Xbox pad. Switch 2 controllers need SDL 3, which the runtime doesn't have yet. Gyro, HD
+rumble, NFC and the IR camera aren't supported.
+
 ## Generic HID gamepads
 
 The bundled SDL 2.32 has a bug that hides many pads on macOS. Its IOKit driver skips every pad Apple's GameController

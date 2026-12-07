@@ -12,6 +12,7 @@ import os
 import sys
 
 from launcher_paths import INTEL, PACKAGED
+import launcher_java_activity as activity
 import launcher_java_addons as addons
 import launcher_java_auth as auth
 import launcher_java_content as content
@@ -21,6 +22,7 @@ import launcher_java_instances as instances
 import launcher_java_launch as launch
 import launcher_java_meta as meta
 import launcher_java_runtime as runtime
+import launcher_java_settings as settings
 
 LOCK = meta.JAVA / 'operation.lock'
 
@@ -68,7 +70,8 @@ def instance_info(identifier):
 
 
 def credentials(record, account):
-    """The launch's sign-in; development builds may play offline with BOM_JAVA_OFFLINE_NAME (never packaged)."""
+    """The launch's identity: the instance's (or selected) account — a Microsoft sign-in minted now, or a local
+    profile with no sign-in at all. Development builds may play offline with BOM_JAVA_OFFLINE_NAME (never packaged)."""
     offline = os.environ.get('BOM_JAVA_OFFLINE_NAME')
     if offline and not PACKAGED:
         import uuid
@@ -81,6 +84,9 @@ def parser():
     result = argparse.ArgumentParser(prog='launcher_service.py java-*')
     commands = result.add_subparsers(dest='command', required=True)
     commands.add_parser('java-status')
+    commands.add_parser('java-dashboard')
+    commands.add_parser('java-settings')
+    commands.add_parser('java-settings-set').add_argument('--json', required=True, help='a JSON object of settings to change')
     listed = commands.add_parser('java-versions')
     listed.add_argument('--include', action='append', default=[], choices=('snapshot', 'old_beta', 'old_alpha'))
     loaders = commands.add_parser('java-loader-versions')
@@ -135,6 +141,7 @@ def parser():
     edit.add_argument('--width', type=int)
     edit.add_argument('--height', type=int)
     edit.add_argument('--default-size', action='store_true', help='forget the window size')
+    edit.add_argument('--default-memory', action='store_true', help='use the memory in Java settings')
     edit.add_argument('--account')
     commands.add_parser('java-instance-link').add_argument('--path', required=True)
     duplicate = commands.add_parser('java-instance-duplicate')
@@ -143,11 +150,22 @@ def parser():
     play = commands.add_parser('java-play')
     play.add_argument('--instance', required=True)
     play.add_argument('--account')
+    play.add_argument('--server', help='host or host:port to join once the game starts')
     commands.add_parser('java-stop')
     commands.add_parser('java-sign-in')
     commands.add_parser('java-offline').add_argument('--enabled', required=True, choices=('on', 'off'))
     for name in ('java-account-select', 'java-sign-out'):
         commands.add_parser(name).add_argument('--account', required=True)
+    # local profiles: a username and a skin, with no Microsoft sign-in (launcher_java_auth)
+    profile = commands.add_parser('java-profile-create')
+    profile.add_argument('--name', required=True)
+    profile.add_argument('--skin', default='')
+    edited = commands.add_parser('java-profile-edit')
+    edited.add_argument('--profile', required=True)
+    edited.add_argument('--name')
+    edited.add_argument('--skin')
+    edited.add_argument('--no-skin', action='store_true')
+    commands.add_parser('java-profile-delete').add_argument('--profile', required=True)
     return result
 
 
@@ -181,6 +199,21 @@ def main(argv):
     # read-only
     if command == 'java-status':
         return output(status())
+    if command == 'java-settings':
+        # Java settings, and the Java versions Blockintosh has downloaded
+        return output({'settings': settings.read(), 'runtimes': runtime.installed()})
+    if command == 'java-settings-set':
+        try:
+            changes = json.loads(args.json)
+        except ValueError:
+            raise RuntimeError('The Java settings could not be read.') from None
+        return output({'settings': settings.write(changes, probe=runtime.probe), 'runtimes': runtime.installed()})
+    if command == 'java-dashboard':
+        # the classic Play page: playtime by day and the servers joined most recently
+        listing = instances.listing()
+        return output({'activity': activity.week(listing), 'servers': activity.recent_servers(listing),
+                       'allServers': activity.all_servers(listing),
+                       'defaultIcon': activity.default_server_icon(meta.VERSIONS.glob('*/*.jar'))})
     if command == 'java-versions':
         return output(versions(args.include))
     if command == 'java-loader-versions':
@@ -222,10 +255,12 @@ def main(argv):
             if args.account is not None:
                 changes['account'] = auth.find(args.account)['id'] if args.account else None
             record = instances.edit(args.instance, **changes)
-            if args.default_size or args.account == '':
+            if args.default_size or args.default_memory or args.account == '':
                 current = instances.read(args.instance)
                 if args.default_size:
                     current.update(width=None, height=None)
+                if args.default_memory:
+                    current['memory'] = None
                 if args.account == '':
                     current['account'] = None
                 record = instances.summary(instances.write(current))
@@ -249,8 +284,13 @@ def main(argv):
             return emit({'type': 'installed', 'instance': record['id'], 'message': 'Minecraft ' + info['id'] + ' is ready.'})
         if command == 'java-play':
             record = instances.read(args.instance)
-            emit({'type': 'progress', 'message': 'Signing in to Minecraft: Java Edition…'})
-            code = launch.play(record['id'], credentials(record, args.account), emit=emit)
+            launch_credentials = credentials(record, args.account)
+            # a local profile signs in nowhere: it says who it plays as, and that is all
+            if not launch_credentials.get('local'):
+                emit({'type': 'progress', 'message': 'Signing in to Minecraft: Java Edition…'})
+            if args.server:
+                emit({'type': 'progress', 'message': 'Minecraft joins ' + launch.server_address(args.server) + ' once it starts.'})
+            code = launch.play(record['id'], launch_credentials, emit=emit, server=args.server)
             if code not in (0, 130, 143, -2, -15):
                 raise SystemExit(1)
             return None
@@ -258,6 +298,12 @@ def main(argv):
             if auth.sign_in(emit) is None:
                 raise SystemExit(130)
             return None
+        if command == 'java-profile-create':
+            return output(auth.create_local(args.name, args.skin or None))
+        if command == 'java-profile-edit':
+            return output(auth.edit_local(args.profile, name=args.name, skin=args.skin, clear_skin=args.no_skin))
+        if command == 'java-profile-delete':
+            return output(auth.sign_out(args.profile))
         if command == 'java-content-install':
             return output(content.install(args.instance, args.kind, args.project,
                                           emit=lambda event: print(event['message'], file=sys.stderr, flush=True)))

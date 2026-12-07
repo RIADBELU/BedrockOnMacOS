@@ -273,8 +273,10 @@ def package(destination, runtime_source, python_source, intel=False):
         shutil.copy2(origin, target)
     shutil.copytree(ROOT / 'artifacts/BlockintoshFilePicker.app', destination / 'artifacts/BlockintoshFilePicker.app', symlinks=True)
     # Minecraft for iOS (Blockintosh Native): PearRuntime at its pinned commit with Blockintosh's own modules, built for
-    # Mac Catalyst here and shipped in the app (scripts/ios_native_poc.py), so players need no Xcode
-    run([sys.executable, ROOT / 'scripts/ios_native_poc.py', 'build', '--output', destination / 'runtime/pearruntime'])
+    # Mac Catalyst here and shipped in the app (scripts/ios_native_poc.py), so players need no Xcode. Minecraft for iOS
+    # is arm64, so Blockintosh Intel has none.
+    if not intel:
+        run([sys.executable, ROOT / 'scripts/ios_native_poc.py', 'build', '--output', destination / 'runtime/pearruntime'])
     # Windows 10 Edition (UWP) experiment: the DLLs scripts/uwp_cache.py installs, and the pinned Microsoft root
     # certificate Windows Update downloads are checked with (scripts/launcher_uwp.py)
     if not intel:

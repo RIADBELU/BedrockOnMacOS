@@ -2,6 +2,7 @@ name: Release
 
 # Builds Blockintosh.app from this commit, signs it with the Developer ID identity, notarizes and staples it,
 # Sparkle-signs the zip, makes deltas from the latest published releases and writes the appcast item.
+# Each app also goes on a signed, notarized disk image (scripts/build-dmg.py), which is what players download.
 # Blockintosh Intel.app (x86_64, for Intel Macs; scripts/build-intel-app.py) is built, signed and notarized beside it,
 # in the same release, with its own feed (updates/appcast-intel.xml).
 #
@@ -333,6 +334,33 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" "work/publish/$stem.zip"
           (cd work/publish && shasum -a 256 "$stem.zip" >> SHA256SUMS.txt && cat SHA256SUMS.txt)
 
+      - name: Disk images
+        # What players download and install from: each notarized app on a disk image that opens on a
+        # drag-to-Applications window (scripts/build-dmg.py). The image is signed, notarized and stapled in its own
+        # right, so Gatekeeper accepts it offline. The zips stay as Sparkle's update payloads.
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/dmg-venv"
+          "$RUNNER_TEMP/dmg-venv/bin/pip" install --quiet --require-hashes -r scripts/dmg-requirements.txt
+          for pair in "work/build/Blockintosh.app:$STEM" "work/build-intel/Blockintosh Intel.app:$INTEL_STEM"; do
+            app="${pair%%:*}"; dmg="work/publish/${pair##*:}.dmg"
+            "$RUNNER_TEMP/dmg-venv/bin/python" -B scripts/build-dmg.py "$app" --output "$dmg"
+            codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$dmg"
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --wait --timeout 3h --output-format json | tee work/result-dmg.json
+            test "$(plutil -extract status raw work/result-dmg.json)" = Accepted
+            for i in 1 2 3 4 5 6; do xcrun stapler staple "$dmg" && break; [ "$i" = 6 ] && exit 1; sleep 30; done
+            xcrun stapler validate "$dmg"
+            spctl -a -vv -t open --context context:primary-signature "$dmg"
+            (cd work/publish && shasum -a 256 "$(basename "$dmg")" >> SHA256SUMS.txt)
+          done
+          rm -f work/result-dmg.json
+          cat work/publish/SHA256SUMS.txt
+
       - name: Sparkle deltas
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -391,7 +419,7 @@ jobs:
           flags=(); [ "$channel" = release ] || flags+=(--prerelease)
           # Assets first, checked after upload; the feed changes only once they are downloadable.
           gh release create "$TAG" -R "$RELEASES_REPO" "${flags[@]}" --title "$TITLE" \
-            --notes-file work/out/release-body.md work/publish/*.zip work/publish/*.delta work/publish/SHA256SUMS.txt
+            --notes-file work/out/release-body.md work/publish/*.dmg work/publish/*.zip work/publish/*.delta work/publish/SHA256SUMS.txt
           mkdir -p work/check
           gh release download "$TAG" -R "$RELEASES_REPO" -D work/check
           (cd work/check && shasum -a 256 -c SHA256SUMS.txt)

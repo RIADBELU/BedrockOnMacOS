@@ -1,8 +1,14 @@
 # Blockintosh 0.7.1 Beta · Build 85
 
-0.7.1-beta build 85: Minecraft for iOS runs natively on your Mac (experimental), controllers work in every game and with many more pads, games start sooner, Play turns into Stop while a game is open, Dungeons mods can be uninstalled from their page, and the new look gets a bell, a pixel theme button and smoother tabs.
+0.7.1-beta build 85: Minecraft: Java Edition runs natively beside the other games, Minecraft for iOS runs natively on your Mac (experimental), controllers work in every game and with many more pads, games start sooner, Play turns into Cancel while a game starts and Stop while it's open, Dungeons mods can be uninstalled from their page, and the new look gets a bell, a pixel theme button and smoother tabs.
 
 ## What's new since build 84?
+
+- Minecraft: Java Edition, natively on your Mac, first in the sidebar. It runs on Java (Azul Zulu, downloaded for you) without Wine, with OpenGL 4.6 on Metal through WineMetalGL. Make installations of any release, snapshot or old version, vanilla, Fabric or Quilt, with Sodium and Iris, and sign in with the Microsoft account that owns Java Edition. Mods, resource packs and shader packs install from Modrinth or CurseForge, and your Prism Launcher, MultiMC, Modrinth App, CurseForge and Minecraft Launcher instances show up and play in their own folders.
+
+- Java Edition's Play page in the classic look: last played, total playtime, the news with a Discord card, your installations with their own Play buttons, weekly activity and recent servers. Servers show as tiles with their icon, View All Servers lists every one you've saved or joined, and clicking a server starts the selected installation and joins it.
+
+- Java settings. With Java Edition selected, Settings shows the settings Java launchers such as CurseForge, the Modrinth App and Prism Launcher have: memory, your own Java for each version, Java arguments and environment variables, the game window's size or full screen, pre-launch, wrapper and post-exit commands, and what the launcher does while you play. An installation's own settings still win.
 
 - Minecraft for iOS, running natively, as an experiment. Turn on "iOS edition (Blockintosh Native)" in Settings → Experimental, then choose iOS under Install a build. The launcher walks you through getting your own copy with your Apple Account: it installs ipsw (blacktop's tool, from Homebrew) and sets it up, then downloads the newest Minecraft for iOS your account owns, decrypts it on this Mac, checks every part and adds it to your library as a build. Already have a decrypted copy? Add it instead. Your administrator password goes only to macOS, and your Apple Account sign-in only to ipsw. Minecraft for iOS isn't included: you need your own copy on your Apple Account.
 
@@ -14,9 +20,13 @@
 
 - While a game is open, its Play button turns into a red Stop button, in both looks and whatever theme you pick. Stop closes the game the way Cmd+Opt+Q does, for Bedrock (Windows and iOS builds), Dungeons, Dungeons II and Legends.
 
+- While a game starts, its Play button turns into a red Cancel button, in both looks. Cancel stops the launch wherever it is (checks, downloads, Wine starting up) for Bedrock, Java Edition, Dungeons, Dungeons II and Legends, and once the game is open, the button is Stop as before.
+
 - Uninstall Dungeons and Dungeons II mods from their page. An installed file's "Installed" label is now a red Uninstall button. It asks first, and the mod's files are kept in Blockintosh's removed-mods folder in case you want them back; your game folder isn't touched. Mods in the game folder's own ~mods are still removed there, in Finder.
 
 ## smaller updates
+
+- Nintendo Switch controllers (Pro Controller, Joy-Con, Switch Online controllers) now work as an Xbox pad by button position, so the bottom face button is A, as the games' prompts show it. Before, each face button did the job of the one beside it. See docs/controllers.md to keep the printed letters instead.
 
 - The new look: the pointing-hand cursor over buttons and tabs, an underline that slides to the tab you pick, tabs that stay clickable above the hero, and tab names that no longer wrap in a narrow window.
 

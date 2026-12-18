@@ -35,7 +35,7 @@ LOG_CONFIGS = META / 'log_configs'
 CACHE = META / 'manifests'
 
 VERSION_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}')
-MAVEN = re.compile(r'([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?::([A-Za-z0-9_.-]+))?(?:@([A-Za-z0-9]+))?')
+MAVEN = re.compile(r'([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?::([A-Za-z0-9_.-]+))?(?:@([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*))?')
 
 
 def os_key():
@@ -190,7 +190,7 @@ def maven_path(name):
     if not match:
         raise RuntimeError('A library has a name Blockintosh cannot read: ' + name)
     group, artifact, version, classifier, extension = match.groups()
-    if any(part in ('.', '..') for part in group.split('.')):
+    if any(part in ('', '.', '..') for part in group.split('.')):
         raise RuntimeError('A library has a name Blockintosh cannot read: ' + name)
     file = artifact + '-' + version + ('-' + classifier if classifier else '') + '.' + (extension or 'jar')
     return '/'.join(group.split('.') + [artifact, version, file])

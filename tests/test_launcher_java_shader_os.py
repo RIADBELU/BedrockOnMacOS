@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -101,6 +102,27 @@ public class StandardMacros {
 }
 '''
 OTHER = STAND_IN.replace('net.irisshaders.iris.gl.shader', 'net.example.shader')
+# Distant Horizons' check for macOS, and the read buffer Minecraft 26.3 leaves off after a depth copy
+DISTANT_HORIZONS = '''package com.seibel.distanthorizons.common.render.openGl.generic;
+public class GlGenericObjectRenderer {
+    enum EPlatform { WINDOWS, MACOS; static EPlatform get() { return MACOS; } }
+    public static void main(String[] arguments) {
+        System.out.println(EPlatform.get() == EPlatform.MACOS ? "no shader" : "shader");
+    }
+}
+'''
+ENCODER = '''package com.mojang.renderpearl.backend.opengl;
+public class GlCommandEncoder {
+    static class GlStateManager {
+        static void _glReadBuffer(int buffer) { System.out.println("read buffer " + buffer); }
+    }
+    public static void main(String[] arguments) {
+        System.out.println("before");
+        GlStateManager._glReadBuffer(0);
+        System.out.println("after");
+    }
+}
+'''
 
 
 @unittest.skipUnless(jdk(), 'needs a JDK')
@@ -111,8 +133,8 @@ class AgentTests(unittest.TestCase):
         cls.addClassCleanup(cls.directory.cleanup)
         cls.root = Path(cls.directory.name)
         cls.jar = build.agent(cls.root, cls.root / build.AGENT_JAR)
-        for name, source in (('iris', STAND_IN), ('other', OTHER)):
-            file = cls.root / name / 'StandardMacros.java'
+        for name, source in (('iris', STAND_IN), ('other', OTHER), ('horizons', DISTANT_HORIZONS), ('encoder', ENCODER)):
+            file = cls.root / name / (re.search(r'public (?:final )?class (\w+)', source).group(1) + '.java')
             file.parent.mkdir()
             file.write_text(source)
             subprocess.run([jdk() / 'bin/javac', '--release', '8', '-Xlint:-options', '-d', cls.root / name, file],
@@ -133,6 +155,16 @@ class AgentTests(unittest.TestCase):
 
     def test_other_classes_are_left_alone(self):
         self.assertEqual(self.run_class('other', 'net.example.shader.StandardMacros'), ['MC_OS_MAC 123456789012 Mac OS X'])
+
+    def test_distant_horizons_makes_its_shader(self):
+        name = 'com.seibel.distanthorizons.common.render.openGl.generic.GlGenericObjectRenderer'
+        self.assertEqual(self.run_class('horizons', name, agent=False), ['no shader'])
+        self.assertEqual(self.run_class('horizons', name)[1:], ['shader'])
+
+    def test_a_depth_copy_leaves_the_read_buffer(self):
+        name = 'com.mojang.renderpearl.backend.opengl.GlCommandEncoder'
+        self.assertEqual(self.run_class('encoder', name, agent=False), ['before', 'read buffer 0', 'after'])
+        self.assertEqual(self.run_class('encoder', name)[1:], ['before', 'after'])
 
     def test_the_jar_is_the_same_bytes_each_build(self):
         again = build.agent(self.root / 'again', self.root / 'again.jar')

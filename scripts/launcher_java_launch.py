@@ -168,6 +168,39 @@ def hook(text, title, environment, cwd, emit):
     return result.returncode
 
 
+COLLECTOR = re.compile(r'-XX:[+-]Use\w*GC')
+
+
+def _java_release(java):
+    """The major version of the Java at this path, from its release file, or None."""
+    try:
+        text = (Path(java).resolve().parents[1] / 'release').read_text(errors='replace')
+    except OSError:
+        return None
+    found = re.search(r'^JAVA_VERSION="(\d+)', text, re.M)
+    return int(found.group(1)) if found else None
+
+
+def _has_distant_horizons(game_dir):
+    try:
+        return any(item.name.lower().startswith('distanthorizons') and item.suffix == '.jar'
+                   for item in (Path(game_dir) / 'mods').iterdir())
+    except OSError:
+        return False
+
+
+def collector_arguments(info, java, game_dir, arguments):
+    """ZGC instead of Java's default G1, whose pauses Distant Horizons warns about in chat: for installations with that
+    mod on Java 21 or later (older ones lack generational ZGC). A collector the player or the version chose stays."""
+    if any(COLLECTOR.fullmatch(str(argument)) for argument in arguments) or not _has_distant_horizons(game_dir):
+        return []
+    major = _java_release(java)
+    if major is None or major < 21:
+        return []
+    # generational is the default from Java 23 on, and the option is gone from 24
+    return ['-XX:+UseZGC'] + (['-XX:+ZGenerational'] if major < 23 else [])
+
+
 def command(record, info, java, credentials, renderer, server=None, options=None):
     """(arguments, the arguments with the token redacted) for this instance; with server, it joins that on start.
     options are Java settings (launcher_java_settings): what the instance doesn't set itself comes from them."""
@@ -234,7 +267,8 @@ def command(record, info, java, credentials, renderer, server=None, options=None
             extra.append(logging['argument'].replace('${path}', str(config)))
     extra += glue.jvm_arguments(info, renderer, java)
     # every installation's Java arguments, then this one's (a later argument wins)
-    extra += list(options.get('jvmArguments') or []) + list(record.get('jvmArguments') or [])
+    own = list(options.get('jvmArguments') or []) + list(record.get('jvmArguments') or [])
+    extra += collector_arguments(info, java, game_dir, jvm + own) + own
     # the launcher's own JVM arguments before the classpath and main class that end Mojang's list
     split = jvm.index('-cp') if '-cp' in jvm else len(jvm)
     arguments = [str(java)] + jvm[:split] + extra + jvm[split:] + [info['mainClass']] + game

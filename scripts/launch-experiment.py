@@ -57,6 +57,7 @@ def main(launch_context):
     parser.add_argument("--winrt", action="store_true", help="Install experimental WineGDK WinRT classes in the disposable prefix")
     parser.add_argument("--setup-only", action="store_true", help="Verify/install prefix setup without launching Minecraft")
     parser.add_argument("--editor", action="store_true", help="Launch Bedrock Editor using protocol activation")
+    parser.add_argument("--server", help="host or host:port (19132 when left out) to join once Minecraft starts, by protocol activation")
     parser.add_argument("--game-mode", action="store_true", help="Run Minecraft inside the native macOS Game Mode app host")
     parser.add_argument("--hidpi", choices=("on", "off"), default="on" if os.environ.get("BOM_HIDPI") == "1" else "off", help="Render at Retina pixel resolution")
     parser.add_argument('--metal3-fallback', choices=('on', 'off'),
@@ -159,9 +160,16 @@ def main(launch_context):
     env['GST_PLUGIN_SCANNER_1_0'] = env['GST_PLUGIN_SCANNER']
     # Never inherit Editor mode from a previous launch or the parent shell.
     env.pop('BOM_EDITOR_URI', None)
+    env.pop('BOM_CONNECT_URI', None)
+    if args.editor and args.server:
+        parser.error('--editor and --server can\'t be used together')
     if args.editor:
         scheme = 'minecraft-preview' if launcher_game_host.bundle_for_game(game) == launcher_game_host.PREVIEW_BUNDLE else 'minecraft'
         env['BOM_EDITOR_URI'] = scheme + '://creator/?Editor=true'
+    if args.server:
+        import launcher_bedrock_connect
+        scheme = 'minecraft-preview' if launcher_game_host.bundle_for_game(game) == launcher_game_host.PREVIEW_BUNDLE else 'minecraft'
+        env['BOM_CONNECT_URI'] = launcher_bedrock_connect.uri(args.server, scheme)
     env["BOM_GAME_DIR"] = str(game)
     env["BOM_WINE_EXEC"] = str(wine)
     env["BOM_GDK_DLL"] = str(gdk)

@@ -148,6 +148,12 @@ if editor_uri:
     if editor_uri not in ('minecraft://creator/?Editor=true', 'minecraft-preview://creator/?Editor=true'):
         raise SystemExit('Invalid Editor activation URI.')
     command.append(editor_uri)
+connect_uri = env.get('BOM_CONNECT_URI')
+if connect_uri and not editor_uri:
+    import launcher_bedrock_connect
+    if not launcher_bedrock_connect.valid_uri(connect_uri):
+        raise SystemExit('Invalid server activation URI.')
+    command.append(connect_uri)
 import launcher_quit
 # a game killed mid-write (the quit shortcut, a crash, a forced stop) leaves options.txt cut short and Minecraft then
 # resets every setting: recover one already damaged, keep them as launched, and forget an earlier quit request

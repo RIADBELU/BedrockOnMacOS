@@ -611,6 +611,7 @@ def main():
             command.add_argument('--metalfx', action='store_true', help='Experimental matched GPTK DLSS-to-MetalFX bridge for this launch')
             command.add_argument('--metalfx-nvidia', action='store_true', help='Experimental NVIDIA identity; requires --metalfx')
             command.add_argument('--editor', action='store_true', help='Launch Minecraft in Editor mode')
+            command.add_argument('--server', help='host or host:port (19132 when left out) to join once Minecraft starts')
             command.add_argument('--no-game-mode', action='store_true', help='Use the original Wine loader instead of the native Game Mode host')
             command.add_argument('--debug-channels', default=diagnostics.DEFAULT_DEBUG_CHANNELS,
                                  choices=(diagnostics.DEFAULT_DEBUG_CHANNELS, diagnostics.VERBOSE_DEBUG_CHANNELS,
@@ -1461,6 +1462,11 @@ def main():
                                 raise RuntimeError('Runtime preparation did not create the selected profile. See Activity for details.')
                         if args.editor:
                             command.append('--editor')
+                        elif args.server:
+                            import launcher_bedrock_connect
+                            launcher_bedrock_connect.address(args.server)
+                            command += ['--server', args.server]
+                            print('Minecraft joins ' + args.server + ' once it starts.', flush=True)
                         # Game Mode, and the game hosts that carry it, are Apple silicon's: Intel Macs run Wine's own loader
                         if not args.no_game_mode and not INTEL and engine in (ENGINE, metalsharp.ENGINE):
                             command.append('--game-mode')

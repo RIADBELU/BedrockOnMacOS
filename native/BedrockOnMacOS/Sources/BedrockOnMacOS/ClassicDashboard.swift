@@ -4,6 +4,7 @@ import SwiftUI
  * Launcher layout, with world activity, installed builds and recent worlds on the page. */
 struct ClassicDashboard: View {
     @EnvironmentObject private var model: LauncherModel
+    @State private var joiningServer = false
     let navigate: (LauncherPage) -> Void
     @State var selectedNews: NewsArticle? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -114,6 +115,13 @@ struct ClassicDashboard: View {
                 }
                 // The Editor is a Windows Bedrock tool: not offered for an iOS edition build.
                 if model.selectedBuild?.edition != "ios" {
+                Button { joiningServer = true } label: {
+                    Image(systemName: "server.rack")
+                }.buttonStyle(LauncherIconButtonStyle())
+                    .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
+                    .accessibilityLabel("Join Server")
+                    .help("Join a server: Minecraft starts and joins it once it's in")
+                    .sheet(isPresented: $joiningServer) { BedrockJoinServerSheet().environmentObject(model) }
                 Button(action: model.openEditor) {
                     Image(systemName: "square.and.pencil")
                 }.buttonStyle(LauncherIconButtonStyle())

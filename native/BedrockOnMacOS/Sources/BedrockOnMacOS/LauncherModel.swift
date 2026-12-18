@@ -1561,6 +1561,8 @@ final class LauncherModel: ObservableObject {
     }
 
     func play() { launchMinecraft(editor: false) }
+    /// Play, then join server (host or host:port) once Minecraft starts: Bedrock's own minecraft://connect link
+    func join(server: String) { launchMinecraft(editor: false, server: server) }
     func openEditor() { launchMinecraft(editor: true) }
 
     /// A Quick launch shortcut's renderer, unless this Mac's macOS is too old for it: one made with FEX or GPTK 4 then
@@ -1570,7 +1572,7 @@ final class LauncherModel: ObservableObject {
         return Self.runsMacOS27 || backend != "d3dmetal" && !backend.hasPrefix("fex-") ? backend : nil
     }
 
-    private func launchMinecraft(editor: Bool) {
+    private func launchMinecraft(editor: Bool, server: String? = nil) {
         guard canOperate, selectedProfile != nil, !selectedPath.isEmpty else { return }
         // An iOS edition build runs natively: none of the Windows launch checks or settings apply (IOSEdition.swift).
         if let build = selectedBuild, build.edition == "ios" {
@@ -1611,6 +1613,7 @@ final class LauncherModel: ObservableObject {
                     appendLog("MetalFX experiment: \(backend), NVIDIA identity \(metalFX.nvidiaIdentity ? "on" : "off").\nWorkspace: \(workspace)\n")
                 }
                 if editor { args.append("--editor") }
+                else if let server { args += ["--server", server] }
                 if metalHUD || metalFX.enabled { args.append("--metal-hud") }
                 if runtime == Self.engineID && LauncherRelease.isDiagnostic && advancedFreezeDiagnostics { args.append("--advanced-freeze-diagnostics") }
                 if verboseLogging { args.append("--debug-channels=" + Self.verboseDebugChannels) }

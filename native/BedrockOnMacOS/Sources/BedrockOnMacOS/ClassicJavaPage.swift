@@ -165,7 +165,7 @@ struct ClassicJavaPage: View {
                     HStack(alignment: .top, spacing: gap) {
                         DashboardSection(title: "WEEKLY ACTIVITY") { weeklyActivity.frame(height: 164) }
                             .frame(width: (available - gap) * 0.38)
-                        DashboardSection(title: "RECENT SERVERS") { recentServers.frame(height: 164) }
+                        DashboardSection(title: "JUMP IN") { recentServers.frame(height: 164) }
                             .frame(maxWidth: .infinity)
                     }.padding(.top, 20).launcherEntrance(delay: 0.12)
                 }.padding(.horizontal, 40).padding(.bottom, 24)
@@ -417,11 +417,18 @@ struct ClassicJavaPage: View {
                     let side: CGFloat = 81, gap: CGFloat = 6
                     let fits = max(1, Int((geometry.size.width + gap) / (side + gap)))
                     HStack(spacing: gap) {
-                        ForEach(servers.prefix(fits)) { server in serverTile(server).frame(width: side, height: side) }
-                        if servers.isEmpty {
+                        ForEach(jumpIn.prefix(fits)) { entry in
+                            Group {
+                                switch entry {
+                                case .server(let server): serverTile(server)
+                                case .world(let world): worldTile(world)
+                                }
+                            }.frame(width: side, height: side)
+                        }
+                        if jumpIn.isEmpty {
                             VStack(spacing: 8) {
                                 Image(systemName: "server.rack").font(.system(size: 22))
-                                Text(dashboardData == nil ? "Reading your installations…" : "No servers joined lately").font(.system(size: 9))
+                                Text(dashboardData == nil ? "Reading your installations…" : "Servers and worlds you play appear here").font(.system(size: 9))
                             }.foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: side)
                         }
                     }
@@ -444,6 +451,37 @@ struct ClassicJavaPage: View {
 
     /// one recent server: its icon fills the square, its name over a shade along the bottom; a click plays the
     /// selected installation and joins it
+    /// Jump in: the servers and singleplayer worlds played most recently, newest first
+    private var jumpIn: [JavaJumpIn.Entry] {
+        let all = (dashboardData?.servers ?? []).map(JavaJumpIn.Entry.server) + (dashboardData?.worlds ?? []).map(JavaJumpIn.Entry.world)
+        return all.filter { $0.lastPlayed > 0 }.sorted { $0.lastPlayed > $1.lastPlayed }
+    }
+
+    /// one recent world: its icon fills the square, its name beneath; a click plays its installation and opens it
+    private func worldTile(_ world: JavaDashboard.World) -> some View {
+        let instance = java.instances.first { $0.id == world.instance }
+        return Button {
+            guard let instance, !java.busy, !java.running else { return }
+            java.selectedInstanceID = instance.id
+            java.play(instance, world: world.folder)
+        } label: {
+            ZStack(alignment: .bottom) {
+                LauncherTheme.surface
+                if let image = world.image ?? LauncherImages.asset(.javaKeyArt) {
+                    Image(nsImage: image).resizable().interpolation(.none).scaledToFill()
+                }
+                LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                VStack(spacing: 1) {
+                    Text(world.name.uppercased()).font(.system(size: 7, weight: .bold))
+                    Text("SINGLEPLAYER").font(.system(size: 5, weight: .bold)).opacity(0.7)
+                }.foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 5).padding(.bottom, 6)
+            }.clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain).disabled(instance == nil || java.busy || java.running)
+            .help(instance.map { "Play " + $0.name + " and open " + world.name } ?? "Its installation is gone")
+            .accessibilityLabel("Play " + world.name + ", singleplayer")
+    }
+
     private func serverTile(_ server: JavaDashboard.Server) -> some View {
         Button { join(server) } label: {
             ZStack(alignment: .bottom) {
@@ -461,15 +499,21 @@ struct ClassicJavaPage: View {
 
     private var canJoin: Bool { java.selectedInstance != nil && !java.busy && !java.running }
 
-    /// play the selected installation and join server once Minecraft starts
+    /// the installation that last joined server, else the selected one
+    private func joinInstance(_ server: JavaDashboard.Server) -> JavaInstance? {
+        java.instances.first { $0.id == server.instance } ?? java.selectedInstance
+    }
+
+    /// play the installation that last joined server (else the selected one) and join it once Minecraft starts
     private func join(_ server: JavaDashboard.Server) {
-        guard canJoin, let instance = java.selectedInstance else { return }
+        guard canJoin, let instance = joinInstance(server) else { return }
+        java.selectedInstanceID = instance.id
         java.play(instance, server: server.address)
     }
 
     private func joinHelp(_ server: JavaDashboard.Server) -> String {
         if java.running { return server.address + " · quit Minecraft to join another server" }
-        guard let instance = java.selectedInstance else { return server.address + " · add an installation to join it" }
+        guard let instance = joinInstance(server) else { return server.address + " · add an installation to join it" }
         return "Play " + instance.name + " and join " + server.address
     }
 

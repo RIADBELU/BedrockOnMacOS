@@ -171,11 +171,11 @@ from another launcher too (`scripts/launcher_java_activity.py`).
 
 ## Direct Connect
 
-The server button beside Play opens Jump in: the servers and singleplayer worlds played most recently in any
+The server button beside Play opens Jump in (in the classic look, Jump in is the section of tiles under the news): the servers and singleplayer worlds played most recently in any
 installation, each with Play to start it and go straight in (worlds open directly on 1.20 and later).
 
 Join any server by its address, as Modrinth's and Prism's launchers do: Direct Connect… in Jump in (or Direct
-Connect under Recent Servers in the classic look, or Join Server… in an installation's menu). Type the address, pick an
+Connect under Jump in in the classic look, or Join Server… in an installation's menu). Type the address, pick an
 installation and press Join: Blockintosh starts it and Minecraft joins the server once it's in. Create Shortcut… there
 saves the same as a file to double-click.
 

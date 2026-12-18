@@ -875,3 +875,31 @@ extension View {
     func launcherTransition() -> some View { modifier(LauncherContentTransition()) }
     func launcherAnimation<Value: Equatable>(value: Value) -> some View { modifier(LauncherContentAnimation(value: value)) }
 }
+
+/// A panel over the whole window (its rails and header too), dimming everything behind it: a page declares it with
+/// launcherWindowModal and LauncherView draws it, so it isn't confined to the page's own frame.
+struct LauncherWindowModalKey: PreferenceKey {
+    struct Modal: Equatable {
+        let id: String
+        let view: AnyView
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    }
+    static var defaultValue: Modal? = nil
+    static func reduce(value: inout Modal?, nextValue: () -> Modal?) { value = value ?? nextValue() }
+}
+
+extension View {
+    func launcherWindowModal<Content: View>(_ id: String, isPresented: Bool, @ViewBuilder content: () -> Content) -> some View {
+        preference(key: LauncherWindowModalKey.self,
+                   value: isPresented ? LauncherWindowModalKey.Modal(id: id, view: AnyView(content())) : nil)
+    }
+
+    /// Draws the window modal a page below declares (LauncherView)
+    func launcherWindowModalHost() -> some View {
+        overlayPreferenceValue(LauncherWindowModalKey.self) { modal in
+            ZStack {
+                if let modal { modal.view.transition(.opacity) }
+            }.animation(.easeOut(duration: 0.16), value: modal?.id)
+        }
+    }
+}

@@ -76,6 +76,8 @@ struct LauncherView: View {
     var body: some View {
         layout
         .ignoresSafeArea()
+        // a page's panel over the whole window: the rails and header dim with the page (LauncherWindowModalKey)
+        .launcherWindowModalHost()
         // the Minecraft Launcher's look is a dark one; the classic look follows the system's appearance
         .preferredColorScheme(classic ? nil : .dark)
         .tint(accent)

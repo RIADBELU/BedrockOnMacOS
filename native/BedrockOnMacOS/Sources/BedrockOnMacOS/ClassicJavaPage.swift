@@ -124,11 +124,9 @@ struct ClassicJavaPage: View {
             if let selectedNews {
                 NewsReader(article: selectedNews, back: { self.selectedNews = nil })
             }
-            if showingServers {
-                serversModal.transition(.opacity)
-            }
         }
-        .animation(.easeOut(duration: 0.16), value: showingServers)
+        // over the whole window, so the rails and header dim too
+        .launcherWindowModal("java-servers", isPresented: showingServers) { serversModal.environmentObject(model) }
         .sheet(item: $connecting) { instance in JavaDirectConnectSheet(instance: instance).environmentObject(model) }
         .task {
             java.attach(model)

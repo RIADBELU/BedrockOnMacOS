@@ -453,7 +453,7 @@ def main():
     transition_restore.add_argument('--snapshot', required=True)
     metalsharp_install = commands.add_parser('install-metalsharp')
     metalsharp_install.add_argument('--archive', type=Path)
-    for command in ('status', 'login', 'worlds', 'xbox-add', 'friends'):
+    for command in ('status', 'login', 'worlds', 'xbox-add', 'friends', 'bedrock-servers'):
         parsed = commands.add_parser(command)
         if command == 'login':
             parsed.add_argument('--expected-store-scope')
@@ -973,6 +973,9 @@ def main():
                              else catalogue(args.edition)))
     elif args.command == 'worlds':
         print(json.dumps(worlds(prefix)))
+    elif args.command == 'bedrock-servers':
+        import launcher_bedrock_servers
+        print(json.dumps(launcher_bedrock_servers.listing(prefix)))
     elif args.command == 'dungeons-status':
         dungeons.adopt_steam_games()
         print(json.dumps(dungeons.status()))

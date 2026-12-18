@@ -78,13 +78,12 @@ struct JavaServerStatus {
 }
 
 /// Jump in, as Modrinth's: the servers and singleplayer worlds played most recently in any installation, newest first,
-/// each with Play to start its installation and go straight in.
+/// each with Play to start its installation and go straight in. It opens from the server button beside Play (JavaPlayPage).
 struct JavaJumpIn: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
-    @AppStorage("javaJumpInExpanded") private var expanded = true
     @State private var dashboard: JavaDashboard?
-    var limit = 5
+    var limit = 8
 
     enum Entry: Identifiable {
         case server(JavaDashboard.Server)
@@ -100,23 +99,35 @@ struct JavaJumpIn: View {
         return Array(all.filter { $0.lastPlayed > 0 }.sorted { $0.lastPlayed > $1.lastPlayed }.prefix(limit))
     }
 
+    /// closes the popover: after Play, or to open Direct Connect
+    var done: () -> Void = {}
+    var directConnect: () -> Void = {}
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Text("Jump in").font(.system(size: 15, weight: .bold))
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .bold))
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(expanded ? "Hide Jump in" : "Show Jump in")
-            if expanded {
-                if entries.isEmpty {
-                    Text(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here.")
-                        .font(.system(size: 11)).foregroundStyle(LauncherTheme.muted).padding(.vertical, 6)
-                } else {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Jump in").font(.system(size: 15, weight: .bold))
+            if entries.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.right.circle").font(.system(size: 22))
+                    Text(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here, a click from going straight in.")
+                        .font(.system(size: 11)).multilineTextAlignment(.center)
+                }.foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 110)
+            } else {
+                ScrollView {
                     VStack(spacing: 6) { ForEach(entries) { row($0) } }
-                }
+                }.scrollIndicators(.automatic)
+                    // rows are about 50 points: the list fits up to five, then scrolls
+                    .frame(height: min(CGFloat(entries.count) * 56, 280))
+            }
+            HStack {
+                Text("Recent servers and worlds from every installation").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
+                Spacer()
+                Button { directConnect() } label: { Label("Direct Connect…", systemImage: "plus") }
+                    .disabled(java.instances.isEmpty || !canPlay)
+                    .help("Type a server's address and join it")
             }
         }
+        .padding(16).frame(width: 640)
         .task(id: java.running) {
             // a game that stops has written its servers and worlds: read them again
             guard let data = try? await java.data(["java-dashboard"]),
@@ -136,6 +147,7 @@ struct JavaJumpIn: View {
         case .server(let server): java.play(instance, server: server.address)
         case .world(let world): java.play(instance, world: world.folder)
         }
+        done()
     }
 
     private func row(_ entry: Entry) -> some View {
@@ -143,13 +155,13 @@ struct JavaJumpIn: View {
         return HStack(spacing: 12) {
             Group {
                 switch entry {
-                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 44)
+                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 38)
                 case .world(let world):
                     if let image = world.image ?? LauncherImages.asset(.javaKeyArt) {
                         Image(nsImage: image).resizable().interpolation(.none).scaledToFill()
                     } else { LauncherTheme.surface }
                 }
-            }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+            }.frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(title(entry)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -198,9 +210,8 @@ struct JavaJumpIn: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More for " + title(entry))
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(LauncherTheme.border))
     }
 
     private func title(_ entry: Entry) -> String {

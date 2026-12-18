@@ -9,7 +9,9 @@ import launcher_java_launch as launch
 QUICK_PLAY = [{'rules': [{'action': 'allow', 'features': {'is_quick_play_multiplayer': True, 'is_quick_play_realms': None}}],
                'value': ['--quickPlayMultiplayer', '${quickPlayMultiplayer}']},
               {'rules': [{'action': 'allow', 'features': {'is_quick_play_realms': True}}],
-               'value': ['--quickPlayRealms', '${quickPlayRealms}']}]
+               'value': ['--quickPlayRealms', '${quickPlayRealms}']},
+              {'rules': [{'action': 'allow', 'features': {'is_quick_play_singleplayer': True}}],
+               'value': ['--quickPlaySingleplayer', '${quickPlaySingleplayer}']}]
 
 
 class JoinTests(unittest.TestCase):
@@ -30,6 +32,17 @@ class JoinTests(unittest.TestCase):
     def test_without_a_server_quick_play_stays_out(self):
         game = launch._strip_unresolved(launch._arguments(QUICK_PLAY, {}, {'is_quick_play_multiplayer': False}))
         self.assertEqual(game, [])
+
+    def test_a_world_opens_with_quick_play(self):
+        game = launch._strip_unresolved(launch._arguments(QUICK_PLAY, {'quickPlaySingleplayer': 'New World (2)'},
+                                                          {'is_quick_play_singleplayer': True}))
+        self.assertEqual(game, ['--quickPlaySingleplayer', 'New World (2)'])
+
+    def test_world_folders_are_checked_before_reaching_the_command_line(self):
+        self.assertEqual(launch.world_folder(' New World '), 'New World')
+        for bad in ('', '.', '..', '../escape', 'a/b', 'a\\b', 'x' * 300):
+            with self.assertRaises(RuntimeError):
+                launch.world_folder(bad)
 
     def test_older_versions_get_server_and_port(self):
         self.assertEqual(launch._join_arguments(['--username', 'Steve'], 'play.example.net:25570'),

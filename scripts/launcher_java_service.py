@@ -176,6 +176,7 @@ def parser():
     play.add_argument('--instance', required=True)
     play.add_argument('--account')
     play.add_argument('--server', help='host or host:port to join once the game starts')
+    play.add_argument('--world', help='a singleplayer world (its folder in saves/) to open once the game starts')
     commands.add_parser('java-stop')
     commands.add_parser('java-sign-in')
     commands.add_parser('java-offline').add_argument('--enabled', required=True, choices=('on', 'off'))
@@ -227,7 +228,7 @@ def main(argv):
         # the classic Play page: playtime by day and the servers joined most recently
         listing = instances.listing()
         return output({'activity': activity.week(listing), 'servers': activity.recent_servers(listing),
-                       'allServers': activity.all_servers(listing),
+                       'allServers': activity.all_servers(listing), 'worlds': activity.recent_worlds(listing),
                        'defaultIcon': activity.default_server_icon(meta.VERSIONS.glob('*/*.jar'))})
     if command == 'java-versions':
         return output(versions(args.include))
@@ -313,7 +314,8 @@ def main(argv):
             emit({'type': 'progress', 'message': 'Signing in to Minecraft: Java Edition…'})
             if args.server:
                 emit({'type': 'progress', 'message': 'Minecraft joins ' + launch.server_address(args.server) + ' once it starts.'})
-            code = launch.play(record['id'], credentials(record, args.account), emit=emit, server=args.server)
+            code = launch.play(record['id'], credentials(record, args.account), emit=emit, server=args.server,
+                               world=args.world)
             if code not in (0, 130, 143, -2, -15):
                 raise SystemExit(1)
             return None

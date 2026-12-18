@@ -279,6 +279,55 @@ def all_servers(listing, now=None):
     return joined + rest
 
 
+# MARK: singleplayer worlds
+
+GAME_MODES = {0: 'survival', 1: 'creative', 2: 'adventure', 3: 'spectator'}
+LEVEL_BYTES = 4 * 1024 * 1024
+WORLDS_PER_INSTANCE = 50
+
+
+def saved_worlds(game_directory):
+    """The installation's singleplayer worlds (saves/*/level.dat, gzipped NBT): [{'name', 'folder', 'lastPlayed' (Unix
+    time or None), 'mode', 'hardcore', 'icon' (base64 PNG or None)}], newest first."""
+    saves = Path(game_directory) / 'saves'
+    try:
+        folders = [path for path in saves.iterdir() if (path / 'level.dat').is_file()]
+    except OSError:
+        return []
+    folders.sort(key=lambda path: (path / 'level.dat').stat().st_mtime, reverse=True)
+    result = []
+    for path in folders[:WORLDS_PER_INSTANCE]:
+        try:
+            with gzip.open(path / 'level.dat') as level:
+                data = (_NBT(level.read(LEVEL_BYTES)).root() or {}).get('Data') or {}
+        except (OSError, EOFError, ValueError, struct.error):
+            continue
+        played = data.get('LastPlayed')
+        icon = None
+        try:
+            png = (path / 'icon.png').read_bytes()
+            if len(png) <= ICON_BYTES:
+                icon = base64.b64encode(png).decode('ascii')
+        except OSError:
+            pass
+        result.append({'name': str(data.get('LevelName') or path.name), 'folder': path.name,
+                       'lastPlayed': int(played / 1000) if isinstance(played, int) and played > 0 else None,
+                       'mode': GAME_MODES.get(data.get('GameType'), 'survival'), 'hardcore': bool(data.get('hardcore')),
+                       'icon': icon})
+    return result
+
+
+def recent_worlds(listing, limit=12):
+    """The singleplayer worlds played most recently in any installation, newest first; each names its installation."""
+    worlds = []
+    for instance in listing:
+        directory = instance.get('gameDirectory')
+        if directory:
+            worlds += [dict(world, instance=instance.get('id')) for world in saved_worlds(directory)]
+    worlds.sort(key=lambda world: world['lastPlayed'] or 0, reverse=True)
+    return worlds[:limit]
+
+
 # MARK: Minecraft's default server icon
 
 UNKNOWN_SERVER = 'assets/minecraft/textures/misc/unknown_server.png'

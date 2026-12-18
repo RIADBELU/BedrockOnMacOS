@@ -152,5 +152,34 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(activity.connections(self.game, now=local(2026, 12, 5)), {})
 
 
+def level_dat(name, played_ms, mode, hardcore=False):
+    """A level.dat as Minecraft writes it: gzipped NBT, a root compound holding 'Data'."""
+    data = (b'\x08' + nbt_string('LevelName') + nbt_string(name) + b'\x04' + nbt_string('LastPlayed') + struct.pack('>q', played_ms)
+            + b'\x03' + nbt_string('GameType') + struct.pack('>i', mode) + b'\x01' + nbt_string('hardcore') + bytes([hardcore]))
+    return gzip.compress(b'\x0a' + nbt_string('') + b'\x0a' + nbt_string('Data') + data + b'\x00\x00')
+
+
+class WorldTests(unittest.TestCase):
+    def test_worlds_read_from_level_dat_newest_first_across_installations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            one, two = Path(temporary, 'one'), Path(temporary, 'two')
+            for game, folder, name, played, mode in ((one, 'New World', 'New World', 1_700_000_000_000, 1),
+                                                     (one, 'Hard', 'Hard Times', 1_600_000_000_000, 0),
+                                                     (two, 'Other', 'Other World', 1_800_000_000_000, 2)):
+                (game / 'saves' / folder).mkdir(parents=True)
+                (game / 'saves' / folder / 'level.dat').write_bytes(level_dat(name, played, mode, hardcore=folder == 'Hard'))
+            (one / 'saves/New World/icon.png').write_bytes(PNG)
+            (one / 'saves/Broken').mkdir()
+            (one / 'saves/Broken/level.dat').write_bytes(b'not gzip')
+            worlds = activity.recent_worlds([{'id': 'a', 'gameDirectory': str(one)}, {'id': 'b', 'gameDirectory': str(two)},
+                                             {'id': 'c', 'gameDirectory': str(Path(temporary, 'missing'))}])
+            self.assertEqual([(w['name'], w['folder'], w['instance'], w['mode']) for w in worlds],
+                             [('Other World', 'Other', 'b', 'adventure'), ('New World', 'New World', 'a', 'creative'),
+                              ('Hard Times', 'Hard', 'a', 'survival')])
+            self.assertEqual(worlds[1]['lastPlayed'], 1_700_000_000)
+            self.assertEqual(base64.b64decode(worlds[1]['icon']), PNG)
+            self.assertTrue(worlds[2]['hardcore'] and worlds[2]['icon'] is None)
+
+
 if __name__ == '__main__':
     unittest.main()

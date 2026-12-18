@@ -132,6 +132,14 @@ def server_address(address):
     return address
 
 
+def world_folder(name):
+    """A world's folder name in saves/, checked for the command line; anything else is refused."""
+    name = (name or '').strip()
+    if not name or name in ('.', '..') or '/' in name or '\\' in name or '\0' in name or len(name) > 255:
+        raise RuntimeError('That world can\'t be opened: ' + name)
+    return name
+
+
 def _join_arguments(game, address):
     """Join address on start: Mojang's quick play (1.20 and later, already in game) or the older --server and --port."""
     if '--quickPlayMultiplayer' in game:
@@ -168,8 +176,9 @@ def hook(text, title, environment, cwd, emit):
     return result.returncode
 
 
-def command(record, info, java, credentials, renderer, server=None, options=None):
-    """(arguments, the arguments with the token redacted) for this instance; with server, it joins that on start.
+def command(record, info, java, credentials, renderer, server=None, options=None, world=None):
+    """(arguments, the arguments with the token redacted) for this instance; with server, it joins that on start, and
+    with world (a folder in saves/) it opens that singleplayer world (Mojang's quick play: 1.20 and later).
     options are Java settings (launcher_java_settings): what the instance doesn't set itself comes from them."""
     options = options if options is not None else settings_.read()
     version_id = info['id']
@@ -204,9 +213,11 @@ def command(record, info, java, credentials, renderer, server=None, options=None
         'version_type': info.get('type') or 'release',
     }
     features = {'has_custom_resolution': bool(width and height), 'is_demo_user': False,
-                'is_quick_play_multiplayer': bool(server)}
+                'is_quick_play_multiplayer': bool(server), 'is_quick_play_singleplayer': bool(world and not server)}
     if server:
         values['quickPlayMultiplayer'] = server
+    elif world:
+        values['quickPlaySingleplayer'] = world
     if width and height:
         values.update(resolution_width=str(width), resolution_height=str(height))
     if 'arguments' in info and info['arguments'].get('jvm'):
@@ -279,11 +290,12 @@ def prepare(record, emit):
     return info, java
 
 
-def play(identifier, credentials, emit=None, wait=True, server=None):
+def play(identifier, credentials, emit=None, wait=True, server=None, world=None):
     emit = emit or (lambda event: print(json.dumps(event), flush=True))
     if running():
         raise RuntimeError('A Java Edition game is already running.')
     server = server_address(server) if server else None
+    world = world_folder(world) if world and not server else None
     record = instances.read(identifier)
     if credentials.get('offline'):
         emit({'type': 'progress', 'message': 'Microsoft can\'t be reached, so ' + credentials['name'] +
@@ -300,7 +312,10 @@ def play(identifier, credentials, emit=None, wait=True, server=None):
         emit({'type': 'progress', 'message': 'Modrinth can\'t be reached; playing with the Sodium and Iris already here.'})
     renderer = glue.effective(info, record.get('renderer') or glue.DEFAULT)
     options = settings_.read()
-    arguments, redacted = command(record, info, java, credentials, renderer, server, options)
+    arguments, redacted = command(record, info, java, credentials, renderer, server, options, world)
+    if world and '--quickPlaySingleplayer' not in arguments:
+        emit({'type': 'progress', 'message': 'Minecraft ' + info['id'] + ' can\'t open a world on start (1.20 and later can); '
+              'choose it from Singleplayer.'})
     game_dir = instances.game_directory(record['id'])
     logs = game_dir / 'logs'
     logs.mkdir(parents=True, exist_ok=True)

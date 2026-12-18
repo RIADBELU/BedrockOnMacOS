@@ -534,7 +534,7 @@ final class JavaEditionModel: ObservableObject {
     }
 
     /// Start the instance; with server (host or host:port), Minecraft joins it once it starts.
-    func play(_ instance: JavaInstance, server: String? = nil) {
+    func play(_ instance: JavaInstance, server: String? = nil, world: String? = nil) {
         guard !busy, !running else { return }
         guard !accounts.accounts.isEmpty || LauncherModel.javaOfflineDevelopment else {
             error = "Sign in to Minecraft: Java Edition in Accounts first."
@@ -543,7 +543,7 @@ final class JavaEditionModel: ObservableObject {
         operation = "Starting"
         error = nil
         launcher?.appendLog("\n› Playing " + instance.name + " (Minecraft " + instance.game + ")"
-                            + (server.map { ", joining " + $0 } ?? "") + "\n")
+                            + (server.map { ", joining " + $0 } ?? "") + (world.map { ", opening " + $0 } ?? "") + "\n")
         Task {
             // the status poll below shows the game running once Java has started it
             let poll = Task { @MainActor in
@@ -555,7 +555,8 @@ final class JavaEditionModel: ObservableObject {
                     if !running && operation == "Playing" { operation = "Closing" }
                 }
             }
-            _ = await stream(["java-play", "--instance", instance.id] + (server.map { ["--server", $0] } ?? [])) {
+            _ = await stream(["java-play", "--instance", instance.id] + (server.map { ["--server", $0] } ?? [])
+                             + (world.map { ["--world", $0] } ?? [])) {
                 self.receiveProgress($0)
             }
             poll.cancel()
@@ -789,6 +790,11 @@ struct JavaPlayPage: View {
                 }
             }
             playBar
+            // the servers and worlds played lately, each a click from going straight in
+            JavaJumpIn().environmentObject(model)
+                .padding(.horizontal, 16).padding(.top, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LauncherTheme.content)
             DashboardNews(open: { selectedNews = $0 }, discord: ClassicJavaPage.discord, java: true)
                 .frame(height: 262).padding(16)
                 .background(LauncherTheme.content)

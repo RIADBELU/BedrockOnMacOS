@@ -21,20 +21,34 @@ struct JavaDashboard: Decodable, Equatable {
         /// the server's own icon from the multiplayer list (a base64 PNG)
         var image: NSImage? { icon.flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:)) }
     }
+    /// a singleplayer world (launcher_java_activity.saved_worlds): folder is its name in saves/, which opens it
+    struct World: Decodable, Equatable, Identifiable {
+        let name: String
+        let folder: String
+        var lastPlayed: Int? = nil
+        var mode: String = "survival"
+        var hardcore: Bool = false
+        var icon: String? = nil
+        var instance: String? = nil
+        var id: String { (instance ?? "") + "/" + folder }
+        var image: NSImage? { icon.flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:)) }
+    }
     let activity: [Day]
     let servers: [Server]
     var allServers: [Server] = []
+    var worlds: [World] = []
     /// the icon Minecraft draws for a server without one, from a client jar on this Mac (a base64 PNG)
     var defaultIcon: String? = nil
     var defaultImage: NSImage? { defaultIcon.flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:)) }
 
-    enum CodingKeys: String, CodingKey { case activity, servers, allServers, defaultIcon }
+    enum CodingKeys: String, CodingKey { case activity, servers, allServers, worlds, defaultIcon }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         activity = try container.decode([Day].self, forKey: .activity)
         servers = try container.decode([Server].self, forKey: .servers)
         allServers = try container.decodeIfPresent([Server].self, forKey: .allServers) ?? servers
         defaultIcon = try container.decodeIfPresent(String.self, forKey: .defaultIcon)
+        worlds = try container.decodeIfPresent([World].self, forKey: .worlds) ?? []
     }
 }
 
@@ -59,17 +73,7 @@ enum JavaServerIcon {
     }
 
     nonisolated private static func fetch(_ address: String) async -> NSImage? {
-        guard let path = address.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "https://api.mcsrvstat.us/3/" + path) else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("Blockintosh", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let icon = status["icon"] as? String, icon.hasPrefix("data:image/png;base64,"),
-              let png = Data(base64Encoded: String(icon.dropFirst("data:image/png;base64,".count))),
-              png.count <= 64 * 1024 else { return nil }
-        return NSImage(data: png)
+        await JavaServerStatus.load(address)?.icon
     }
 }
 

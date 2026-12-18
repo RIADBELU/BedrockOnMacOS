@@ -108,6 +108,7 @@ struct ClassicJavaPage: View {
     @State private var dashboardData: JavaDashboard?
     @State private var selectedNews: NewsArticle?
     @State private var showingServers = false
+    @State private var connecting: JavaInstance?
 
     static let discord = URL(string: "https://discord.gg/5ebGWsEd57")!
 
@@ -124,6 +125,7 @@ struct ClassicJavaPage: View {
             }
         }
         .animation(.easeOut(duration: 0.16), value: showingServers)
+        .sheet(item: $connecting) { instance in JavaDirectConnectSheet(instance: instance).environmentObject(model) }
         .task {
             java.attach(model)
             await java.refresh()
@@ -345,6 +347,7 @@ struct ClassicJavaPage: View {
         .contextMenu {
             Button("Play") { java.selectedInstanceID = instance.id; java.play(instance) }.disabled(java.busy || java.running)
             Button("Open game folder") { java.openFolder(instance) }
+            Button("Join Server…") { connecting = instance }.disabled(java.busy || java.running)
             Button("Create Shortcut…") { java.createShortcut(instance) }
             Button("Manage installations…") { navigate(.builds) }
         }
@@ -419,11 +422,18 @@ struct ClassicJavaPage: View {
                         }
                     }
                 }.frame(height: 81)
-                Button { showingServers = true } label: {
-                    Text("VIEW ALL SERVERS").font(.system(size: 7, weight: .bold)).tracking(0.7)
-                        .foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 47)
-                        .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                }.buttonStyle(.plain).disabled(dashboardData == nil)
+                HStack(spacing: 6) {
+                    Button { connecting = java.selectedInstance } label: {
+                        Text("DIRECT CONNECT").font(.system(size: 7, weight: .bold)).tracking(0.7)
+                            .foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 47)
+                            .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).disabled(java.selectedInstance == nil || java.busy || java.running)
+                    Button { showingServers = true } label: {
+                        Text("VIEW ALL SERVERS").font(.system(size: 7, weight: .bold)).tracking(0.7)
+                            .foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 47)
+                            .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).disabled(dashboardData == nil)
+                }
             }
         }
     }
@@ -479,6 +489,10 @@ struct ClassicJavaPage: View {
                     Text(serverCountLabel.uppercased()).font(.system(size: 7, weight: .bold)).tracking(0.7)
                         .foregroundStyle(LauncherTheme.muted)
                     Spacer(minLength: 0)
+                    Button("DIRECT CONNECT") { showingServers = false; connecting = java.selectedInstance }
+                        .font(.system(size: 7, weight: .bold)).buttonStyle(LauncherButtonStyle())
+                        .disabled(java.selectedInstance == nil || java.busy || java.running)
+                        .help("Type a server's address and join it")
                     Button { showingServers = false } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(LauncherTheme.muted)
                             .frame(width: 26, height: 26).background(LauncherTheme.text.opacity(0.06), in: Circle())

@@ -169,6 +169,13 @@ Playtime by day and recent servers are read from what Minecraft itself writes
 in the game folder (`logs/` and `servers.dat`), so they cover games played
 from another launcher too (`scripts/launcher_java_activity.py`).
 
+## Direct Connect
+
+Join any server by its address, as Modrinth's and Prism's launchers do: the server button beside Play (or Direct
+Connect under Recent Servers in the classic look, or Join Server… in an installation's menu). Type the address, pick an
+installation and press Join: Blockintosh starts it and Minecraft joins the server once it's in. Create Shortcut… there
+saves the same as a file to double-click.
+
 ## Quick launch
 
 The easy way: choose **Create Shortcut…** in an installation's menu (Installations, or right-click it on Play), or

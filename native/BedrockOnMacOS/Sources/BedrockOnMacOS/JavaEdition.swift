@@ -736,6 +736,7 @@ struct JavaPlayPage: View {
     @ObservedObject private var java = JavaEditionModel.shared
     let navigate: (LauncherPage) -> Void
     @State private var selectedNews: NewsArticle?
+    @State private var directConnect = false
 
     var body: some View {
         ZStack {
@@ -751,6 +752,7 @@ struct JavaPlayPage: View {
             await java.refresh()
             await java.followRunningGame()
         }
+        .sheet(isPresented: $directConnect) { JavaDirectConnectSheet().environmentObject(model) }
     }
 
     // As Bedrock's Play tab: the game's artwork, the Play bar beneath it, then news.
@@ -872,6 +874,9 @@ struct JavaPlayPage: View {
         HStack(spacing: 16) {
             instancePicker.frame(maxWidth: .infinity, alignment: .leading)
             playButton
+            Button { directConnect = true } label: { Image(systemName: "server.rack").frame(width: 20, height: 20) }
+                .buttonStyle(LauncherButtonStyle()).disabled(java.instances.isEmpty || java.busy || java.running)
+                .help("Direct Connect: start an installation and join a server").accessibilityLabel("Direct Connect")
             accountChip.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 20).frame(height: 80)
@@ -929,6 +934,7 @@ struct JavaInstallationsPage: View {
     @ObservedObject private var java = JavaEditionModel.shared
     @State private var editing: JavaInstance?
     @State private var creating = false
+    @State private var connecting: JavaInstance?
 
     var body: some View {
         LauncherPageShell(title: "Installations", subtitle: "Java Edition versions, each with its own worlds, mods and settings · Prism, Modrinth, CurseForge and Minecraft Launcher instances appear here too", lockBanner: false) {
@@ -958,6 +964,7 @@ struct JavaInstallationsPage: View {
         }
         .sheet(isPresented: $creating) { JavaInstanceSheet(instance: nil).environmentObject(model) }
         .sheet(item: $editing) { instance in JavaInstanceSheet(instance: instance).environmentObject(model) }
+        .sheet(item: $connecting) { instance in JavaDirectConnectSheet(instance: instance).environmentObject(model) }
         .task {
             java.attach(model)
             await java.refresh()
@@ -980,6 +987,7 @@ struct JavaInstallationsPage: View {
             Menu {
                 Button("Edit…") { editing = instance }
                 Button("Duplicate") { Task { await java.duplicate(instance) } }
+                Button("Join Server…") { connecting = instance }.disabled(java.busy || java.running)
                 Button("Create Shortcut…") { java.createShortcut(instance) }
                 Button("Download game files") { java.install(instance) }.disabled(java.busy)
                 Divider()

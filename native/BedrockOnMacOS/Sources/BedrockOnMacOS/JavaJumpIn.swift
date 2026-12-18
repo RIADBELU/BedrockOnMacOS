@@ -104,37 +104,48 @@ struct JavaJumpIn: View {
     var directConnect: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Jump in").font(.system(size: 15, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-            if entries.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "arrow.right.circle").font(.system(size: 22))
-                    Text(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here, a click from going straight in.")
-                        .font(.system(size: 11)).multilineTextAlignment(.center)
-                }.foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 110)
-            } else {
-                if entries.count <= 4 {
-                    VStack(spacing: 6) { ForEach(entries) { row($0) } }
-                } else {
-                    ScrollView { VStack(spacing: 6) { ForEach(entries) { row($0) } } }
-                        .scrollIndicators(.automatic).frame(height: 300)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                LauncherAssetImage(.minecraftBlock).frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Jump in").font(.system(size: 18, weight: .bold)).tracking(-0.3).accessibilityAddTraits(.isHeader)
+                    LauncherNote("Recent servers and worlds from every installation, a click from going straight in.")
                 }
             }
-            HStack {
-                Text("Recent servers and worlds from every installation").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
+            LauncherPanel(title: "RECENT") {
+                if entries.isEmpty {
+                    LauncherNote(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here.")
+                } else if entries.count <= 4 {
+                    list
+                } else {
+                    ScrollView { list }.scrollIndicators(.automatic).frame(height: 280)
+                }
+            }
+            LauncherDivider()
+            HStack(spacing: 12) {
                 Spacer()
-                Button { directConnect() } label: { Label("Direct Connect…", systemImage: "plus") }
+                Button("DIRECT CONNECT") { directConnect() }.buttonStyle(LauncherButtonStyle())
                     .disabled(java.instances.isEmpty || !canPlay)
                     .help("Type a server's address and join it")
             }
         }
-        .padding(16).frame(width: 520)
+        .padding(22).frame(width: 540)
+        .background(LauncherTheme.surface)
+        .foregroundStyle(LauncherTheme.text).tint(LauncherTheme.mint)
         .task(id: java.running) {
             // a game that stops has written its servers and worlds: read them again
             guard let data = try? await java.data(["java-dashboard"]),
                   let decoded = try? JSONDecoder().decode(JavaDashboard.self, from: data) else { return }
             dashboard = decoded
+        }
+    }
+
+    private var list: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                row(entry)
+                if index < entries.count - 1 { LauncherDivider() }
+            }
         }
     }
 
@@ -159,16 +170,16 @@ struct JavaJumpIn: View {
         return HStack(alignment: .center, spacing: 12) {
             Group {
                 switch entry {
-                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 40)
+                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 38)
                 case .world(let world):
                     if let image = world.image ?? LauncherImages.asset(.javaKeyArt) {
                         Image(nsImage: image).resizable().interpolation(.none).scaledToFill()
                     } else { LauncherTheme.surface }
                 }
-            }.frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 7))
+            }.frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: LauncherLook.radius(9)))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(title(entry)).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(title(entry)).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     switch entry {
                     case .server(let server): JavaServerBadge(address: server.address).fixedSize()
                     case .world(let world):
@@ -182,11 +193,11 @@ struct JavaJumpIn: View {
                         Text("·")
                         Text(Date(timeIntervalSince1970: TimeInterval(entry.lastPlayed)), format: .relative(presentation: .named))
                     }
-                }.font(.system(size: 11)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
+                }.font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
                 if case .server(let server) = entry { JavaServerMOTD(address: server.address) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Button { play(entry) } label: { Label("Play", systemImage: "play.fill").font(.system(size: 12, weight: .semibold)) }
-                .buttonStyle(MintButtonStyle()).disabled(!canPlay || installation == nil).fixedSize()
+            Button("PLAY") { play(entry) }
+                .buttonStyle(LauncherButtonStyle()).disabled(!canPlay || installation == nil).fixedSize()
                 .help(installation.map { "Play " + $0.name + " and go straight into " + title(entry) } ?? "Its installation is gone")
             Menu {
                 if let installation {
@@ -201,12 +212,14 @@ struct JavaJumpIn: View {
                         NSPasteboard.general.setString(server.address, forType: .string)
                     }
                 }
-            } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(LauncherTheme.muted)
+                    .frame(width: 28, height: 28).background(LauncherTheme.text.opacity(0.05), in: Circle())
+            }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More for " + title(entry))
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 9)
     }
 
     private func title(_ entry: Entry) -> String {

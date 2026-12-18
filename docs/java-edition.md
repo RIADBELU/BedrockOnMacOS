@@ -171,7 +171,11 @@ from another launcher too (`scripts/launcher_java_activity.py`).
 
 ## Quick launch
 
-Start an installation without pressing Play, and optionally join a server once the game is in, from Terminal or a
+The easy way: choose **Create Shortcut…** in an installation's menu (Installations, or right-click it on Play), or
+right-click a server on Play to make one that also joins that server. It saves a shortcut to your Desktop; double-click
+it to start Minecraft straight away, whether or not Blockintosh is open. Drag it to the Dock to keep it handy.
+
+From Terminal, start an installation without pressing Play, and optionally join a server once the game is in, from Terminal or a
 shortcut (the installation is its ID or its name):
 
 ```sh

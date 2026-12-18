@@ -980,6 +980,7 @@ struct JavaInstallationsPage: View {
             Menu {
                 Button("Edit…") { editing = instance }
                 Button("Duplicate") { Task { await java.duplicate(instance) } }
+                Button("Create Shortcut…") { java.createShortcut(instance) }
                 Button("Download game files") { java.install(instance) }.disabled(java.busy)
                 Divider()
                 Button(instance.linked == nil ? "Delete…" : "Remove from Blockintosh…", role: .destructive) { Task { await java.delete(instance) } }

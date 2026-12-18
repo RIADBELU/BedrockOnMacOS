@@ -345,6 +345,7 @@ struct ClassicJavaPage: View {
         .contextMenu {
             Button("Play") { java.selectedInstanceID = instance.id; java.play(instance) }.disabled(java.busy || java.running)
             Button("Open game folder") { java.openFolder(instance) }
+            Button("Create Shortcut…") { java.createShortcut(instance) }
             Button("Manage installations…") { navigate(.builds) }
         }
     }
@@ -546,6 +547,10 @@ struct ClassicJavaPage: View {
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(server.address, forType: .string)
+                }
+                // the installation that last joined it, else the selected one, as Join plays
+                if let instance = java.instances.first(where: { $0.id == server.instance }) ?? java.selectedInstance {
+                    Button("Create Shortcut for " + instance.name + "…") { java.createShortcut(instance, server: server.address) }
                 }
             }
             .accessibilityLabel("Join " + server.displayName + ", " + server.address + (installation.map { ", " + $0 } ?? ""))

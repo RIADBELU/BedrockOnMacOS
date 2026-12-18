@@ -22,6 +22,10 @@ import Foundation
         precondition(prism.resolve(in: instances) == "ed4d116c")
         precondition(QuickLaunchRequest(instance: "survival", server: nil)!.resolve(in: instances) == "ed4d116c")
         precondition(QuickLaunchRequest(instance: "missing", server: nil)!.resolve(in: instances) == nil)
+        // a shortcut's link reads back as the same request
+        let shortcut = QuickLaunchRequest(instance: "Fabric 1.21 & Co", server: "play.example.net:25566")!
+        precondition(QuickLaunchRequest(url: shortcut.url) == shortcut)
+        precondition(QuickLaunchRequest(instance: "a", server: nil)!.url.absoluteString == "blockintosh://launch?instance=a")
         print("quick launch probe passed")
     }
 }

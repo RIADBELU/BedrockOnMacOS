@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Direct Connect, as Modrinth's and Prism's: type a server's address, pick an installation, and Join starts it and
 /// joins the server once the game is in. Create Shortcut saves the same as a file to double-click (LauncherQuickLaunch).
+/// Drawn as the launcher's own sheets are (ProfileVersionSheet): panels, fields and its buttons.
 struct JavaDirectConnectSheet: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
@@ -25,46 +26,54 @@ struct JavaDirectConnectSheet: View {
     private var canJoin: Bool { server != nil && chosen != nil && !java.busy && !java.running }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Direct Connect").font(.system(size: 18, weight: .bold))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Server address").font(.system(size: 11, weight: .semibold)).foregroundStyle(LauncherTheme.muted)
-                TextField("play.example.net or 127.0.0.1:25565", text: $address)
-                    .textFieldStyle(.roundedBorder).onSubmit(join)
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 14) {
+                LauncherAssetImage(.minecraftBlock).frame(width: 42, height: 42)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Direct Connect").font(.system(size: 21, weight: .bold)).tracking(-0.3)
+                    LauncherNote("Minecraft: Java Edition starts and joins the server once it's in.")
+                }
+            }
+            LauncherPanel(title: "SERVER") {
+                LauncherField(placeholder: "play.example.net or 127.0.0.1:25565", text: $address).onSubmit(join)
                 if !recent.isEmpty {
                     HStack(spacing: 6) {
-                        Text("Recent:").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
+                        Text("RECENT").font(.system(size: 7, weight: .heavy)).tracking(1).foregroundStyle(LauncherTheme.muted)
                         ForEach(recent, id: \.self) { item in
-                            Button(item) { address = item }.buttonStyle(.link).font(.system(size: 10)).lineLimit(1)
+                            Button { address = item } label: {
+                                Text(item).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(LauncherTheme.text.opacity(address == item ? 0.12 : 0.05), in: Capsule())
+                            }.buttonStyle(.plain).launcherPointer()
                         }
                     }
                 }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Installation").font(.system(size: 11, weight: .semibold)).foregroundStyle(LauncherTheme.muted)
-                Picker("Installation", selection: Binding(get: { chosen?.id }, set: { instanceID = $0 })) {
+                LauncherMenu(title: "Installation", value: chosen.map { $0.name + " · " + $0.subtitle } ?? "No installation") {
                     ForEach(java.instances) { instance in
-                        Text(instance.name + " · " + instance.subtitle).tag(Optional(instance.id))
+                        LauncherMenuOption(instance.name + " · " + instance.subtitle, selected: instance.id == chosen?.id) {
+                            instanceID = instance.id
+                        }
                     }
-                }.labelsHidden()
+                }
+                if java.running { LauncherNote("Minecraft is already running. Quit it to join another server.") }
             }
-            if java.running {
-                Text("Minecraft is already running. Quit it to join another server.")
-                    .font(.system(size: 11)).foregroundStyle(LauncherTheme.muted)
-            }
-            HStack {
-                Button("Create Shortcut…") {
+            LauncherDivider()
+            HStack(spacing: 12) {
+                Button("CANCEL") { dismiss() }.buttonStyle(LauncherButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("CREATE SHORTCUT") {
                     guard let server, let chosen else { return }
                     remember(server)
                     java.createShortcut(chosen, server: server)
-                }.disabled(server == nil || chosen == nil)
+                }.buttonStyle(LauncherButtonStyle()).disabled(server == nil || chosen == nil)
                     .help("Save a shortcut that starts this installation and joins this server")
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Join", action: join).keyboardShortcut(.defaultAction).disabled(!canJoin)
+                Button("JOIN SERVER", action: join).buttonStyle(MintButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(!canJoin)
             }
         }
-        .padding(22).frame(width: 460)
+        .padding(26).frame(width: 560)
+        .background(LauncherTheme.surface)
+        .foregroundStyle(LauncherTheme.text).tint(LauncherTheme.mint)
         .onAppear {
             instanceID = (instance ?? java.selectedInstance)?.id
             if address.isEmpty { address = recent.first ?? "" }

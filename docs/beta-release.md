@@ -85,7 +85,7 @@ with `generate_keys --account blockintosh-releases -x`); `RELEASES_TOKEN`, a cla
 can read aaf2tbz/blockintosh-wine and push to multision/blockintosh-releases. A separate `BLOCKINTOSH_WINE_TOKEN`
 is used for the Wine download when set.
 
-## 0.7.1 beta build 85 (in preparation)
+## 0.7.1 beta build 86 (in preparation)
 
 The notes are in `news/launcher.json`, with a Markdown copy in `docs/build85-release-notes.md`, and cover everything
 since build 84 up to 2026-12-13. Before tagging, add what came after and set `publishedAt` to the release day: the

@@ -83,6 +83,12 @@ agent (`native/java_shader_os`, built with the glue) has Iris tell packs
 Iris's class loads; Java, Minecraft and its mods still see macOS. With Apple's
 OpenGL the agent isn't loaded. Building it needs a JDK.
 
+The same agent lets Distant Horizons render: its OpenGL renderer stops on
+macOS otherwise, and Minecraft 26.3 ends when it makes a screenshot or a world
+icon with that mod. An installation with Distant Horizons also starts with ZGC
+(`-XX:+UseZGC`) on Java 21 and later, which the mod recommends over Java's
+default garbage collector, unless the Java arguments choose another.
+
 From 26.2 (26.2-snapshot-2) Minecraft can draw with Vulkan itself. An
 installation set to **Vulkan** has LWJGL load the MoltenVK in Blockintosh Wine's
 arm64 runtime (MetalVulkan's) instead of the one in the game's natives, with

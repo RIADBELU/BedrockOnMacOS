@@ -168,3 +168,20 @@ commands run as Prism Launcher and MultiMC run them, with `INST_ID`,
 Playtime by day and recent servers are read from what Minecraft itself writes
 in the game folder (`logs/` and `servers.dat`), so they cover games played
 from another launcher too (`scripts/launcher_java_activity.py`).
+
+## Quick launch
+
+Start an installation without pressing Play, and optionally join a server once the game is in, from Terminal or a
+shortcut (the installation is its ID or its name):
+
+```sh
+/Applications/Blockintosh.app/Contents/MacOS/BedrockOnMacOS -l "My Installation" -s play.example.net:25565
+```
+
+Launch arguments only reach a launcher that isn't open yet. To reach one that is, use the link:
+
+```sh
+open 'blockintosh://launch?instance=My%20Installation&server=play.example.net'
+```
+
+On 1.20 and later the server is joined with Mojang's quick play; older versions use `--server` and `--port`.

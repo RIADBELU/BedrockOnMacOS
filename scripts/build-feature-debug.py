@@ -290,6 +290,8 @@ def assemble(base, products, archive_directory, output, icon_cache, *, productio
         info['CFBundleIconFile'] = 'BedrockOnMacOS.icns'
         # nxm:// links: Nexus Mods' Mod Manager Download for Minecraft Dungeons II mods (scripts/launcher_nexus.py)
         info['CFBundleURLTypes'] = [{'CFBundleURLName': 'Nexus Mods download', 'CFBundleURLSchemes': ['nxm'],
+                                     'CFBundleTypeRole': 'Viewer'},
+                                    {'CFBundleURLName': 'Blockintosh quick launch', 'CFBundleURLSchemes': ['blockintosh'],
                                      'CFBundleTypeRole': 'Viewer'}]
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
         manifest = json.loads((backend / 'bundle.json').read_text())

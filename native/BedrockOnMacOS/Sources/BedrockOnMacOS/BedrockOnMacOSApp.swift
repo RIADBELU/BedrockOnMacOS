@@ -47,8 +47,14 @@ struct BedrockOnMacOSApp: App {
 @MainActor
 final class LauncherDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
+    /// -l/-s on the command line (LauncherQuickLaunch.swift), run once the launcher is ready
+    private var pendingQuickLaunch = QuickLaunchRequest(arguments: Array(ProcessInfo.processInfo.arguments.dropFirst()))
     weak var model: LauncherModel? {
         didSet {
+            if let model, let request = pendingQuickLaunch {
+                pendingQuickLaunch = nil
+                JavaEditionModel.shared.quickLaunch(request, launcher: model)
+            }
             if let model, !pendingURLs.isEmpty {
                 let urls = pendingURLs
                 pendingURLs = []
@@ -60,11 +66,13 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
         if let model { open(urls, in: model) }
         else { pendingURLs += urls }
     }
-    /// Files to import, and nxm:// links from Nexus Mods' Mod Manager Download (Minecraft Dungeons II mods)
+    /// Files to import, nxm:// links from Nexus Mods' Mod Manager Download (Minecraft Dungeons II mods)
+    /// and blockintosh://launch quick launches
     private func open(_ urls: [URL], in model: LauncherModel) {
+        for url in urls { if let request = QuickLaunchRequest(url: url) { JavaEditionModel.shared.quickLaunch(request, launcher: model) } }
         let links = urls.filter { $0.scheme?.lowercased() == "nxm" }
         for link in links { model.installNexusLink(link) }
-        let files = urls.filter { $0.scheme?.lowercased() != "nxm" }
+        let files = urls.filter { !["nxm", "blockintosh"].contains($0.scheme?.lowercased() ?? "") }
         if !files.isEmpty { model.importFiles(files) }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -7,7 +7,7 @@
 <div align="center">
   
 **A native macOS launcher for Minecraft Bedrock Edition on Apple silicon. Now
-with Minecraft Dungeons, Minecraft Dungeons II and Minecraft Legends!**
+with Minecraft Java, Minecraft Dungeons, Minecraft Dungeons II and Minecraft Legends!**
 
 <a href="https://github.com/multision/blockintosh-releases/releases"><img src="https://img.shields.io/github/v/release/multision/blockintosh-releases?include_prereleases&style=for-the-badge" alt="Release"></a>
 <a href="https://blockintosh.org"><img src="https://img.shields.io/badge/Website-blockintosh.org-brightgreen?style=for-the-badge" alt="Website"></a>
@@ -29,7 +29,7 @@ backend, the native helpers, the runtime patches and the project website.
 > Microsoft or Apple. You need your own Minecraft for Windows license.
 > Minecraft is not included.
 
-<img width="1539" height="1002" alt="Screenshot 2026-11-30 at 8 31 28 PM" src="https://github.com/user-attachments/assets/b25663d2-8a19-44ce-9989-953a808c501a" />
+<img width="2784" height="1748" alt="image" src="https://github.com/user-attachments/assets/bc64eb72-a021-4202-870f-483fb531f92c" />
 
 ## Overview
 

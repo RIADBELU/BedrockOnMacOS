@@ -106,6 +106,7 @@ struct JavaJumpIn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Jump in").font(.system(size: 15, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
             if entries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.right.circle").font(.system(size: 22))
@@ -113,11 +114,12 @@ struct JavaJumpIn: View {
                         .font(.system(size: 11)).multilineTextAlignment(.center)
                 }.foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 110)
             } else {
-                ScrollView {
+                if entries.count <= 4 {
                     VStack(spacing: 6) { ForEach(entries) { row($0) } }
-                }.scrollIndicators(.automatic)
-                    // rows are about 50 points: the list fits up to five, then scrolls
-                    .frame(height: min(CGFloat(entries.count) * 56, 280))
+                } else {
+                    ScrollView { VStack(spacing: 6) { ForEach(entries) { row($0) } } }
+                        .scrollIndicators(.automatic).frame(height: 300)
+                }
             }
             HStack {
                 Text("Recent servers and worlds from every installation").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
@@ -127,7 +129,7 @@ struct JavaJumpIn: View {
                     .help("Type a server's address and join it")
             }
         }
-        .padding(16).frame(width: 640)
+        .padding(16).frame(width: 520)
         .task(id: java.running) {
             // a game that stops has written its servers and worlds: read them again
             guard let data = try? await java.data(["java-dashboard"]),
@@ -150,48 +152,41 @@ struct JavaJumpIn: View {
         done()
     }
 
+    /// one entry: icon, then its name (with the server's status), where and when it was played, and the server's message
+    /// or the world's mode; Play and More on the right
     private func row(_ entry: Entry) -> some View {
         let installation = instance(entry)
-        return HStack(spacing: 12) {
+        return HStack(alignment: .center, spacing: 12) {
             Group {
                 switch entry {
-                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 38)
+                case .server(let server): JavaServerIconView(server: server, fallback: dashboard?.defaultImage, size: 40)
                 case .world(let world):
                     if let image = world.image ?? LauncherImages.asset(.javaKeyArt) {
                         Image(nsImage: image).resizable().interpolation(.none).scaledToFill()
                     } else { LauncherTheme.surface }
                 }
-            }.frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 4) {
+            }.frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 7))
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(title(entry)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(title(entry)).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     switch entry {
-                    case .server(let server): JavaServerBadge(address: server.address)
-                    case .world:
-                        Label("Singleplayer", systemImage: "person").font(.system(size: 11)).foregroundStyle(LauncherTheme.muted)
+                    case .server(let server): JavaServerBadge(address: server.address).fixedSize()
+                    case .world(let world):
+                        Text((world.hardcore ? "Hardcore" : world.mode.capitalized) + " · Singleplayer")
+                            .font(.system(size: 11)).foregroundStyle(LauncherTheme.muted).lineLimit(1).fixedSize()
                     }
                 }
-                HStack(spacing: 6) {
-                    Text(installation.map { $0.name + " · " + $0.game } ?? "Installation removed")
+                HStack(spacing: 5) {
+                    Text(installation.map { $0.name } ?? "Installation removed")
                     if entry.lastPlayed > 0 {
-                        Text("•")
+                        Text("·")
                         Text(Date(timeIntervalSince1970: TimeInterval(entry.lastPlayed)), format: .relative(presentation: .named))
                     }
                 }.font(.system(size: 11)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
-            }.frame(minWidth: 180, maxWidth: 260, alignment: .leading)
-            Spacer(minLength: 8)
-            Group {
-                switch entry {
-                case .server(let server): JavaServerMOTD(address: server.address)
-                case .world(let world):
-                    Label((world.hardcore ? "Hardcore" : world.mode.capitalized) + " mode",
-                          systemImage: world.hardcore ? "heart.fill" : "square.grid.2x2")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(LauncherTheme.muted)
-                }
-            }.frame(maxWidth: .infinity)
-            Spacer(minLength: 8)
-            Button { play(entry) } label: { Label("Play", systemImage: "play").font(.system(size: 12, weight: .semibold)) }
-                .buttonStyle(MintButtonStyle()).disabled(!canPlay || installation == nil)
+                if case .server(let server) = entry { JavaServerMOTD(address: server.address) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button { play(entry) } label: { Label("Play", systemImage: "play.fill").font(.system(size: 12, weight: .semibold)) }
+                .buttonStyle(MintButtonStyle()).disabled(!canPlay || installation == nil).fixedSize()
                 .help(installation.map { "Play " + $0.name + " and go straight into " + title(entry) } ?? "Its installation is gone")
             Menu {
                 if let installation {
@@ -206,11 +201,11 @@ struct JavaJumpIn: View {
                         NSPasteboard.general.setString(server.address, forType: .string)
                     }
                 }
-            } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).frame(width: 20, height: 24) }
+            } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More for " + title(entry))
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 12).padding(.vertical, 10)
         .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
@@ -225,14 +220,12 @@ private struct JavaServerBadge: View {
     @State private var status: JavaServerStatus?
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "link").font(.system(size: 10, weight: .bold)).foregroundStyle(LauncherTheme.mint)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(LauncherTheme.mint.opacity(0.15), in: Capsule())
-                .help(address)
             if let status {
                 if status.online {
-                    Label("\(status.players ?? 0) online", systemImage: "cellularbars")
-                        .font(.system(size: 11)).foregroundStyle(.green)
+                    HStack(spacing: 4) {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                        Text("\(status.players ?? 0) online")
+                    }.font(.system(size: 11)).foregroundStyle(.green)
                 } else {
                     Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(.yellow)
                         .help("Not reachable right now")
@@ -247,12 +240,13 @@ private struct JavaServerMOTD: View {
     let address: String
     @State private var status: JavaServerStatus?
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(Array((status?.motd ?? []).prefix(2).enumerated()), id: \.offset) { _, line in
+        Group {
+            if let line = status?.motd.first(where: { !$0.isEmpty }) {
                 Text(JavaServerStatus.styled(line)).font(.system(size: 10, design: .monospaced)).lineLimit(1)
+                    .foregroundStyle(LauncherTheme.muted)
+                    .help((status?.motd ?? []).map { $0.replacingOccurrences(of: "§[0-9a-fk-or]", with: "", options: [.regularExpression, .caseInsensitive]) }
+                        .joined(separator: "\n"))
             }
-        }
-        .foregroundStyle(LauncherTheme.muted).multilineTextAlignment(.center)
-        .task(id: address) { status = await JavaServerStatus.load(address) }
+        }.task(id: address) { status = await JavaServerStatus.load(address) }
     }
 }

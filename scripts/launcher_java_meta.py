@@ -35,7 +35,7 @@ LOG_CONFIGS = META / 'log_configs'
 CACHE = META / 'manifests'
 
 VERSION_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}')
-MAVEN = re.compile(r'([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?::([A-Za-z0-9_.-]+))?(?:@([A-Za-z0-9]+))?')
+MAVEN = re.compile(r'([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)(?::([A-Za-z0-9_.-]+))?(?:@([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*))?')
 
 
 def os_key():
@@ -190,7 +190,7 @@ def maven_path(name):
     if not match:
         raise RuntimeError('A library has a name Blockintosh cannot read: ' + name)
     group, artifact, version, classifier, extension = match.groups()
-    if any(part in ('.', '..') for part in group.split('.')):
+    if any(part in ('', '.', '..') for part in group.split('.')):
         raise RuntimeError('A library has a name Blockintosh cannot read: ' + name)
     file = artifact + '-' + version + ('-' + classifier if classifier else '') + '.' + (extension or 'jar')
     return '/'.join(group.split('.') + [artifact, version, file])
@@ -223,8 +223,8 @@ def resolve_libraries(info):
             if file['path'] not in seen:
                 seen.add(file['path'])
                 natives.append({**file, 'exclude': (library.get('extract') or {}).get('exclude') or []})
-            if library.get('natives') and not downloads.get('artifact'):
-                continue
+        if library.get('natives') and not downloads.get('artifact'):
+            continue  # (a natives-only library has no classpath jar, even without natives for this Mac)
         if library.get('include_in_classpath', True) is False:
             continue  # (a Forge or NeoForge library it loads itself: processor_libraries)
         if not downloads.get('artifact') and library.get('downloadable') is False:

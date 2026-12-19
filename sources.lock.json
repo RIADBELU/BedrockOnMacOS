@@ -553,8 +553,8 @@
   },
   "winemetalgl_java": {
     "repository": "https://github.com/metalsharp/WineMetalGL.git",
-    "version": "4.8.0",
-    "commit": "719c5dbe7532f7edf8dd40b05184a965464039e1",
+    "version": "4.9.0",
+    "commit": "5b1867694f7b52cf838d282d1135f7c12eb0b2e5",
     "license": "LGPL-3.0-or-later",
     "purpose": "OpenGL 4.6 on Metal for Minecraft: Java Edition (scripts/build-winemetalgl-java.py)",
     "glfw": {

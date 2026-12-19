@@ -51,6 +51,15 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
     private var pendingQuickLaunch = QuickLaunchRequest(arguments: Array(ProcessInfo.processInfo.arguments.dropFirst()))
     weak var model: LauncherModel? {
         didSet {
+            if let model {
+                // An automatic update only restarts the launcher when nothing is running or in progress.
+                LauncherUpdater.shared.isIdle = { [weak model] in
+                    guard let model else { return false }
+                    let java = JavaEditionModel.shared
+                    return !model.busy && !model.running && !model.dungeonsGameRunning.values.contains(true)
+                        && !java.busy && !java.running
+                }
+            }
             if let model, let request = pendingQuickLaunch {
                 pendingQuickLaunch = nil
                 JavaEditionModel.shared.quickLaunch(request, launcher: model)

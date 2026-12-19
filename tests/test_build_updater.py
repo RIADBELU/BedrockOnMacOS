@@ -16,6 +16,7 @@ class UpdaterConfigurationTests(unittest.TestCase):
             for feed in (None, '', '  '):
                 info = dict(SUFeedURL='https://old.example/appcast.xml',
                             SUPublicEDKey='old-key', SUEnableAutomaticChecks=True,
+                            SUAllowsAutomaticUpdates=True,
                             CFBundleVersion='51')
                 configure_updater(info, key, feed)
                 self.assertEqual(info, {'CFBundleVersion': '51'})
@@ -34,4 +35,5 @@ class UpdaterConfigurationTests(unittest.TestCase):
             self.assertEqual(info['SUFeedURL'], 'https://updates.example/appcast.xml')
             self.assertEqual(info['SUPublicEDKey'], 'public-key')
             self.assertFalse(info['SUEnableAutomaticChecks'])
+            self.assertTrue(info['SUAllowsAutomaticUpdates'])
             self.assertTrue(info['NSAppTransportSecurity']['OtherSetting'])

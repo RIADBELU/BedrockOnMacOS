@@ -163,6 +163,7 @@ struct BuildsPage: View {
 struct SettingsPage: View {
     @EnvironmentObject private var model: LauncherModel
     @AppStorage(LauncherLook.key) private var classic = false
+    @ObservedObject private var updater = LauncherUpdater.shared
     var body: some View {
         LauncherPageShell(title: "General settings", subtitle: "For every game and profile. Each game’s own settings are in its Settings tab.") {
             EmptyView()
@@ -171,6 +172,10 @@ struct SettingsPage: View {
                 VStack(spacing: 20) {
                     LauncherPanel(title: "APP & STORAGE") {
                         LauncherDetail(title: "Version", value: LauncherRelease.label)
+                        LauncherToggle(title: "Install updates automatically",
+                                       detail: updater.downloadedVersion.map { "Blockintosh " + $0 + " is downloaded. It installs when no game is running and the launcher is in the background, or when you quit." }
+                                           ?? "Downloads new versions of Blockintosh in the background and installs them when no game is running, or when you quit. Off, the bell tells you about new versions and you choose when to update.",
+                                       isOn: $updater.automaticUpdates)
                         if LauncherRelease.hasUnifiedAuthEngine {
                             LauncherDivider()
                             LauncherToggle(title: "One sign-in for Store + Xbox",

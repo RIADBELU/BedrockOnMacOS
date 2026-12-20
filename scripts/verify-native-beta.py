@@ -257,6 +257,13 @@ print(json.dumps({'python':sys.executable,'runtime':str(paths.RUNTIME_ROOT),'dat
         print(run([probe, renderer], env=env).stdout, end='', flush=True)
         for host in ('MinecraftGameHost.app', 'MinecraftPreviewGameHost.app', 'MinecraftUWPGameHost.app'):
             print(run([backend / 'artifacts' / host / 'Contents/MacOS/MinecraftGameHost', '--verify'], env=env).stdout, end='', flush=True)
+        # --verify only loads Wine: also run each host on a Windows program and check Wine keeps it as the process
+        # (Blockintosh Wine 9.0's Rosetta AVX re-exec made the game run as "wine" while --verify passed)
+        import game_host_identity
+        for host in ('MinecraftGameHost.app', 'MinecraftPreviewGameHost.app', 'MinecraftUWPGameHost.app'):
+            game_host_identity.check(backend / 'artifacts' / host / 'Contents/MacOS/MinecraftGameHost', wine,
+                                     prefix=scratch / 'host-identity-prefix', env=env)
+            print('Game host identity verified: ' + host, flush=True)
         # Exercise saved pacing through native bootstrap as well as x64 Wine.
         # Direct Wine probes alone missed the ARM Xodus/Python dyld failure.
         handoff_probe = '''import json,os,subprocess,sys

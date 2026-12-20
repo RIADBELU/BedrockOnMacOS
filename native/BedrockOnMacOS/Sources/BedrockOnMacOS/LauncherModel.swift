@@ -1478,6 +1478,8 @@ final class LauncherModel: ObservableObject {
     func appendLog(_ text: String) {
         // Xbox achievement unlocks become a card over the game, not log noise.
         let text = AchievementToaster.shared.consume(text)
+        // Wine took the game out of its host app: say so over the game (the line stays in the log for reports).
+        GameHostNotice.shared.consume(text)
         if let advice = FailureAdvice.recognise(text) { seenAdvice = advice }
         activity.append(text)
         if text.contains("Licensed main image staged on verified RAM disk") { status = "Minecraft is running"; running = true }

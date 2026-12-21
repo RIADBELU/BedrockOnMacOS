@@ -810,7 +810,6 @@ struct JavaPlayPage: View {
     let navigate: (LauncherPage) -> Void
     @State private var selectedNews: NewsArticle?
     @State private var directConnect = false
-    @State private var jumpIn = false
 
     var body: some View {
         ZStack {
@@ -829,7 +828,7 @@ struct JavaPlayPage: View {
         .sheet(isPresented: $directConnect) { JavaDirectConnectSheet().environmentObject(model) }
     }
 
-    // As Bedrock's Play tab: the game's artwork, the Play bar beneath it, then news.
+    // As Bedrock's Play tab: the game's artwork, the Play bar beneath it, then news with Jump in beside it.
     private var playPage: some View {
         VStack(spacing: 0) {
             // the game's key art, as the Dungeons and Legends pages show theirs
@@ -863,7 +862,12 @@ struct JavaPlayPage: View {
                 }
             }
             playBar
-            DashboardNews(open: { selectedNews = $0 }, discord: ClassicJavaPage.discord, java: true)
+            HStack(spacing: 16) {
+                DashboardNews(open: { selectedNews = $0 }, java: true).frame(maxWidth: .infinity)
+                // the servers and worlds played lately, and Direct Connect
+                JavaJumpIn(directConnect: { directConnect = true })
+                    .environmentObject(model).frame(maxWidth: .infinity)
+            }
                 .frame(height: 262).padding(16)
                 .background(LauncherTheme.content)
         }
@@ -948,14 +952,6 @@ struct JavaPlayPage: View {
         HStack(spacing: 16) {
             instancePicker.frame(maxWidth: .infinity, alignment: .leading)
             playButton
-            // Jump in: the servers and worlds played lately, and Direct Connect
-            Button { jumpIn.toggle() } label: { Image(systemName: "server.rack").frame(width: 20, height: 20) }
-                .buttonStyle(LauncherButtonStyle()).disabled(java.instances.isEmpty)
-                .help("Jump in: recent servers and worlds, or Direct Connect").accessibilityLabel("Jump in")
-                .popover(isPresented: $jumpIn, arrowEdge: .bottom) {
-                    JavaJumpIn(done: { jumpIn = false },
-                               directConnect: { jumpIn = false; directConnect = true }).environmentObject(model)
-                }
             accountChip.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 20).frame(height: 80)

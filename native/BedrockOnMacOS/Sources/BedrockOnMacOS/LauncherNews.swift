@@ -29,8 +29,6 @@ struct LauncherNews: Decodable {
 struct DashboardNews: View {
     @EnvironmentObject private var model: LauncherModel
     let open: (NewsArticle) -> Void
-    /// Java Edition's page: a card inviting players to this Discord server in place of Bedrock's changelog
-    var discord: URL? = nil
     /// Java Edition's page: the newest Java release's patch notes in place of Bedrock's changelog
     var java = false
     @State var news: LauncherNews? = nil
@@ -49,8 +47,7 @@ struct DashboardNews: View {
     var body: some View {
         DashboardFrame {
             HStack(spacing: 10) {
-                if java || discord == nil { card(article: news?.minecraft, minecraft: true) }
-                if let discord { discordCard(discord) }
+                card(article: news?.minecraft, minecraft: true)
                 card(article: news?.launcher ?? launcherArticle, minecraft: false)
             }
         }
@@ -76,30 +73,6 @@ struct DashboardNews: View {
         } catch {
             guard !Task.isCancelled else { return }
             message = "Could not load news. Try again."; loading = false
-        }
-    }
-
-    private func discordCard(_ invite: URL) -> some View {
-        let title = "Join the Blockintosh Discord for updates, help and the community."
-        return shell {
-            GeometryReader { geometry in
-                if let image = LauncherImages.asset(.discordCard) {
-                    Image(nsImage: image).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                } else {
-                    Color(red: 0.255, green: 0.31, blue: 0.91)
-                }
-            }
-        } badge: {
-            badge("SOCIAL")
-        } date: {
-            ""
-        } title: {
-            title
-        } footer: {
-            Spacer(minLength: 0)
-            Button("JOIN NOW") { NSWorkspace.shared.open(invite) }
-                .buttonStyle(MintButtonStyle()).accessibilityLabel("Join now: " + title)
         }
     }
 
@@ -218,5 +191,47 @@ struct NewsReader: View {
                 .padding(10).background(LauncherTheme.frame, in: RoundedRectangle(cornerRadius: LauncherLook.radius(28, 4)))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.onExitCommand(perform: back)
+    }
+}
+
+/// The Blockintosh Discord invite as a card of its own: its artwork above (the logo in clear view), and Join Now across
+/// the bottom. The classic look's Java Edition page shows it beside Jump in.
+struct DashboardDiscordCard: View {
+    static let invite = URL(string: "https://discord.gg/5ebGWsEd57")!
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                if let image = LauncherImages.asset(.discordCard) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                } else {
+                    Color(red: 0.255, green: 0.31, blue: 0.91)
+                }
+            }
+            // decorative: scaledToFill art reaches past the clip for clicks
+            .allowsHitTesting(false).accessibilityHidden(true)
+            // the whole strip under the artwork is Join Now, edge to edge with square corners: the card's own
+            // rounding is the only rounding
+            Button("JOIN NOW") { NSWorkspace.shared.open(Self.invite) }
+                .buttonStyle(DiscordStripButtonStyle()).launcherPointer()
+                .accessibilityLabel("Join the Blockintosh Discord for updates, help and the community")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Join Now as a full-width strip, dark like the footer buttons under Jump in, with none of the system's button shape
+private struct DiscordStripButtonStyle: ButtonStyle {
+    @State private var hovered = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 8, weight: .bold)).tracking(0.7)
+            .foregroundStyle(hovered ? LauncherTheme.text : LauncherTheme.muted)
+            .frame(maxWidth: .infinity).frame(height: 44)
+            .background(Rectangle().fill(LauncherTheme.surface))
+            .overlay(Rectangle().fill(LauncherTheme.text.opacity(configuration.isPressed ? 0.08 : hovered ? 0.04 : 0)))
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
     }
 }

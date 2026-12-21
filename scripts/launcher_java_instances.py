@@ -116,6 +116,7 @@ def summary(record):
     return {key: record.get(key) for key in ('id', 'name', 'game', 'loader', 'loaderVersion', 'created', 'lastPlayed',
                                              'memory', 'renderer', 'width', 'height', 'jvmArguments', 'account', 'playtime', 'addons', 'addonVersions', 'modpack')} | {
         'gameDirectory': str(game_directory(record['id'])),
+        'detectedAddons': addons_.detected(game_directory(record['id'])),
         'linked': {key: (record.get('linked') or {}).get(key) for key in ('source', 'path', 'origin')} if record.get('linked') else None}
 
 

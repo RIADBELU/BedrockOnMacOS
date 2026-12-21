@@ -453,6 +453,8 @@ struct LauncherPageShell<Actions: View, Content: View>: View {
     var scrollResetID: String? = nil
     /// Says why controls are locked while the game runs or an operation does (LauncherLockBanner)
     var lockBanner = true
+    /// A tighter header where content navigation immediately follows the profile controls.
+    var contentTopSpacing: CGFloat? = nil
     @ViewBuilder var actions: Actions
     @ViewBuilder var content: Content
     var body: some View {
@@ -479,7 +481,7 @@ struct LauncherPageShell<Actions: View, Content: View>: View {
                         } else { header }
                     }.padding(.top, LauncherLook.radius(30, 24)).launcherEntrance(delay: 0)
                     if lockBanner { LauncherLockBanner() }
-                    content.padding(.top, LauncherLook.classic ? (artwork == nil ? 38 : 24) : 22).launcherEntrance(delay: 0.07)
+                    content.padding(.top, contentTopSpacing ?? (LauncherLook.classic ? (artwork == nil ? 38 : 24) : 22)).launcherEntrance(delay: 0.07)
                 }.padding(.horizontal, LauncherLook.radius(40, 32)).padding(.bottom, 24)
             }.scrollIndicators(.hidden)
             .onChange(of: scrollResetID) {

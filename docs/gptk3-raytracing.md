@@ -13,7 +13,7 @@ Ray tracing needs the GPTK 3 backend for the profile:
 python3 scripts/launcher_service.py graphics-backend --backend d3dmetal-gptk3
 ```
 
-Settings → Runtime → Advanced compatibility → **Use GPTK 3** is the supported
+Settings → Runtime → **GPTK 3** (with Rosetta selected) is the supported
 in-app equivalent. The saved value is `graphicsBackend` in the profile's
 `launch-settings.json`. Nothing else is needed: the working runs set no
 `D3DM_SUPPORT_DXR`, no `D3DM_ENABLE_METALFX`, and no MetalFX bridge. The only

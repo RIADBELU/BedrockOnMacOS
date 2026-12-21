@@ -78,7 +78,7 @@ def main():
         parser.error('--raytracing-shared requires --raytracing-placed')
     if args.raytracing_cpu_heap and not args.raytracing_placed:
         parser.error('--raytracing-cpu-heap requires --raytracing-placed')
-    if args.metalfx and (not args.backend or len(args.backend) != 1 or args.backend[0] not in ('d3dmetal', 'd3dmetal-gptk3')):
+    if args.metalfx and (not args.backend or len(args.backend) != 1 or args.backend[0] not in graphics.GPTK_BACKENDS):
         parser.error('--metalfx requires one explicit GPTK backend')
     if args.metalfx and (args.vkd3d_dir or args.builtin_dllpath or args.dxgi_dll or args.d3d11_only):
         parser.error('--metalfx requires a complete GPTK graphics stack')
@@ -190,7 +190,7 @@ def main():
                 env['VK_DRIVER_FILES'] = str(args.vulkan_icd.resolve())
                 env['VK_LOADER_DEBUG'] = 'error,warn,driver'
             env['VKD3D_DEBUG'] = args.vkd3d_debug
-            env['WINEDLLOVERRIDES'] = ';'.join(['winemenubuilder.exe=d', *plan['overrides']])
+            env['WINEDLLOVERRIDES'] = ';'.join(['winemenubuilder.exe=d;winedbg.exe=d', *plan['overrides']])
             if args.metalfx:
                 env = bridge_context.enter_context(launcher_metalfx.launch_environment(plan, env,
                     metal4_diagnostic=args.gptk4_metal4, nvidia=args.metalfx_nvidia))
@@ -246,10 +246,11 @@ def main():
             if args.metal_trace_library:
                 component_files.append(args.metal_trace_library.resolve())
             if args.metalfx:
-                selected_wine = Path(plan['environment']['WINEDLLPATH_PREPEND'])
+                selected_wine = Path(plan['environment'].get('WINEDLLPATH_PREPEND') or plan['environment']['D3DMETAL_RUNTIME_DIR'] + '/wine')
+                machine = 'aarch64' if backend.startswith('fex-') else 'x86_64'
                 component_files.extend(selected_wine / folder / name for folder, name in (
-                    ('x86_64-windows', 'nvngx-on-metalfx.dll'), ('x86_64-unix', 'nvngx-on-metalfx.so'),
-                    ('x86_64-windows', 'nvapi64.dll'), ('x86_64-unix', 'nvapi64.so')))
+                    (machine + '-windows', 'nvngx-on-metalfx.dll'), (machine + '-unix', 'nvngx-on-metalfx.so'),
+                    (machine + '-windows', 'nvapi64.dll'), (machine + '-unix', 'nvapi64.so')))
                 component_files.extend((selected_wine.parent / 'external' / name) for name in (
                     'libd3dshared.dylib', 'D3DMetal.framework/Versions/A/D3DMetal'))
             if env.get('WINE_SONAME_LIBVULKAN'):

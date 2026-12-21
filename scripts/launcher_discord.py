@@ -39,40 +39,119 @@ def timestamp(value, fallback):
                           and math.isfinite(value) and 0 < value <= time.time()) else int(fallback)
 
 
+BLOCKINTOSH_TEXT = 'Blockintosh · Minecraft on macOS'
+# Each title Blockintosh plays: its full name, the short name the details line uses, and its Rich Presence art
+# (asset keys uploaded to the Discord application; docs/discord-presence.md).
+GAMES = {
+    'bedrock': ('Minecraft: Bedrock Edition', 'Bedrock Edition', 'minecraft'),
+    'preview': ('Minecraft Preview', 'Bedrock Preview', 'minecraft_preview'),
+    'java': ('Minecraft: Java Edition', 'Java Edition', 'minecraft'),
+    'dungeons': ('Minecraft Dungeons', 'Minecraft Dungeons', 'dungeons'),
+    'dungeons2': ('Minecraft Dungeons II', 'Minecraft Dungeons II', 'dungeons2'),
+    'legends': ('Minecraft Legends', 'Minecraft Legends', 'legends'),
+}
+# How a Bedrock build runs, when it is not the usual Windows build in Wine
+BEDROCK_VARIANTS = {'ios': 'iOS app', 'uwp': 'Windows 10 Edition'}
+JAVA_LOADERS = {'vanilla': 'Vanilla', 'fabric': 'Fabric', 'quilt': 'Quilt', 'forge': 'Forge', 'neoforge': 'NeoForge'}
+
+
+def joined(*parts, limit=128):
+    return text(' · '.join(part for part in parts if part), limit)
+
+
+def game_key(snapshot):
+    """The title an activity is about: the running, starting or installing game, else the sidebar's."""
+    game = snapshot.get('game')
+    if game not in GAMES or game == 'preview':
+        game = 'bedrock'
+    if game == 'bedrock' and snapshot.get('edition') == 'preview':
+        return 'preview'
+    return game
+
+
+def count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 10000 else 0
+
+
+def java_loader(snapshot):
+    loader = snapshot.get('loader')
+    name = JAVA_LOADERS.get(loader) if isinstance(loader, str) else None
+    if name is None:
+        name = text(loader, 24).capitalize() if isinstance(loader, str) else ''
+    if not name or loader == 'vanilla':
+        return name
+    return joined(name + ' ' + text(snapshot.get('loaderVersion'), 32), limit=60)
+
+
+def playing(snapshot, phase, game, share):
+    """details, state and the large image's hover text while a title starts or runs."""
+    title, short, _ = GAMES[game]
+    version = text(snapshot.get('version'), 40)
+    launching = phase == 'launching'
+    if game in ('bedrock', 'preview'):
+        variant = BEDROCK_VARIANTS.get(snapshot.get('edition'))
+        details = joined(short + (' ' + version if version else ''), variant)
+        if snapshot.get('editor') is True:
+            state = 'Starting The Editor' if launching else 'Using The Editor'
+        elif launching:
+            state = 'Starting the game'
+        elif phase == 'world' and share and text(snapshot.get('label')):
+            state = joined(text(snapshot.get('label')), text(snapshot.get('detail'), 60))
+        else:
+            state = 'Playing'
+        return details, state, joined(title + (' ' + version if version else ''), variant)
+    if game == 'java':
+        details = short + (' ' + version if version else '')
+        loader = java_loader(snapshot)
+        # The installation's own name (or its modpack's) is the player's choice: shared with game activity only.
+        name = (text(snapshot.get('modpack'), 60) or text(snapshot.get('installation'), 60)) if share else ''
+        if name and name.casefold() in (version.casefold(), loader.casefold(), details.casefold()):
+            name = ''
+        state = joined('Starting' if launching else '', loader, name) or 'Playing'
+        return details, state, title + (' ' + version if version else '')
+    mods = count(snapshot.get('mods'))
+    state = 'Starting the game' if launching else ('Playing with ' + str(mods) + (' mod' if mods == 1 else ' mods')
+                                                   if mods else 'Playing')
+    return title, state, title
+
+
 def activity(snapshot, now=None):
     """Only explicitly allowlisted, public game information leaves the launcher."""
     now = time.time() if now is None else now
     if snapshot.get('enabled') is not True or application_id(snapshot) is None:
         return None
     phase = snapshot.get('phase', 'launcher')
-    playing = phase in ('game', 'world', 'launching')
-    if not playing and snapshot.get('showLauncher') is not True:
+    if phase not in ('launcher', 'installing', 'launching', 'game', 'world'):
+        phase = 'launcher'
+    is_playing = phase in ('game', 'world', 'launching')
+    if not is_playing and snapshot.get('showLauncher') is not True:
         return None
-    preview = snapshot.get('edition') == 'preview'
-    title = 'Minecraft Preview' if preview else 'Minecraft Bedrock'
-    version = text(snapshot.get('version'), 40)
-    edition = title + (' · ' + version if version else '')
-    details = {'launcher': 'In the launcher', 'installing': 'Installing Minecraft',
-               'launching': 'Starting Minecraft', 'game': 'Playing Minecraft',
-               'world': 'Playing Minecraft'}.get(phase, 'In the launcher')
-    state = edition if playing else 'Ready to play'
-    if playing and snapshot.get('editor') is True:
-        details = 'Starting The Editor' if phase == 'launching' else 'Using The Editor'
-    elif phase == 'world' and snapshot.get('shareActivity') is True:
-        details = text(snapshot.get('label')) or details
-        detail = text(snapshot.get('detail'), 60)
-        if detail:
-            state = text(edition + ' · ' + detail)
-    if not playing:
-        state = text(snapshot.get('page')) or state
-    started = snapshot.get('startedAt') if phase == 'world' and snapshot.get('shareActivity') is True else None
-    started = started or snapshot.get('gameStartedAt' if playing else 'launcherStartedAt')
-    result = {'details': details, 'state': text(state), 'timestamps': {'start': timestamp(started, now)},
-              'assets': {'large_image': 'blockintosh', 'large_text': 'Blockintosh · Minecraft on macOS'},
+    share = snapshot.get('shareActivity') is True
+    game = game_key(snapshot)
+    if phase == 'world' and game not in ('bedrock', 'preview'):
+        phase = 'game'
+    page = text(snapshot.get('page'), 40)
+    if is_playing:
+        details, state, large_text = playing(snapshot, phase, game, share)
+        assets = {'large_image': GAMES[game][2], 'large_text': text(large_text),
+                  'small_image': 'blockintosh', 'small_text': BLOCKINTOSH_TEXT}
+    elif phase == 'installing':
+        # Java Edition installs the installation's own version; a Bedrock download's version is not the selected build's
+        version = text(snapshot.get('version'), 40) if game == 'java' else ''
+        details, state = 'Installing ' + GAMES[game][1] + (' ' + version if version else ''), 'Downloading game files'
+        assets = {'large_image': GAMES[game][2], 'large_text': GAMES[game][0],
+                  'small_image': 'blockintosh', 'small_text': BLOCKINTOSH_TEXT}
+    else:
+        browsing = snapshot.get('browsing')
+        details = 'In the launcher'
+        state = joined(GAMES[browsing][1] if browsing in GAMES else '', page) or 'Ready to play'
+        assets = {'large_image': 'blockintosh', 'large_text': BLOCKINTOSH_TEXT}
+    started = snapshot.get('startedAt') if phase == 'world' and share else None
+    started = started or snapshot.get('gameStartedAt' if is_playing else 'launcherStartedAt')
+    result = {'details': text(details), 'state': text(state), 'timestamps': {'start': timestamp(started, now)},
+              'assets': assets,
               'buttons': [{'label': 'Get Blockintosh', 'url': 'https://github.com/multision/BedrockOnMacOS'}],
               'instance': False}
-    if playing:
-        result['assets'].update(small_image='minecraft_preview' if preview else 'minecraft', small_text=edition)
     # No fabricated party sizes, join secrets, server addresses, account names,
     # world names, file paths, or local world images.
     return result

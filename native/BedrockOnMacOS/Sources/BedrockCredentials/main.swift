@@ -84,6 +84,45 @@ if request.action.hasPrefix("nexus-") {
     }
     exit(0)
 }
+// Java Edition sign-ins (scripts/launcher_java_auth.py): the Microsoft refresh token of the official launcher's
+// client, one item per Java account; the Minecraft token a launch uses is minted again and never saved.
+if request.action.hasPrefix("java-") {
+    guard request.account.range(of: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@[0-9a-f]{16}$", options: .regularExpression) != nil
+    else { fail("Invalid credential request.") }
+    var item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: "Blockintosh Java Edition",
+                               kSecAttrAccount as String: request.account,
+                               kSecAttrSynchronizable as String: false]
+    switch request.action {
+    case "java-read":
+        item[kSecReturnData as String] = true
+        item[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(item as CFDictionary, &result)
+        if status == errSecItemNotFound { print("null"); exit(0) }
+        guard status == errSecSuccess, let secret = result as? Data,
+              let value = String(data: secret, encoding: .utf8) else { fail("Keychain read failed (\(status)).") }
+        FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: ["value": value]))
+    case "java-write":
+        guard let value = request.value, !value.isEmpty, value.utf8.count < 32768, !value.contains("\0")
+        else { fail("Invalid credential value.") }
+        var status = SecItemUpdate(item as CFDictionary, [kSecValueData as String: Data(value.utf8)] as CFDictionary)
+        if status == errSecItemNotFound {
+            item[kSecValueData as String] = Data(value.utf8)
+            item[kSecAttrLabel as String] = "Blockintosh Java Edition account"
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { fail("Keychain save failed (\(status)).") }
+        print("{}")
+    case "java-delete":
+        let status = SecItemDelete(item as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { fail("Keychain delete failed (\(status)).") }
+        print("{}")
+    default: fail("Invalid credential action.")
+    }
+    exit(0)
+}
 guard request.account.range(of: "^(default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})@[0-9a-f]{16}$", options: .regularExpression) != nil
 else { fail("Invalid credential request.") }
 var item = query(request.account)

@@ -72,7 +72,8 @@ def main():
                     report, log = output / (name + '.json'), output / (name + '.log')
                     report.unlink(missing_ok=True)
                     video.prepare(prefix, 'release', backend, env)
-                    env.update(BOM_METAL_MAX_FPS='30', BOM_METAL_VSYNC='0', BOM_CPU_RUNTIME=metalsharp.ENGINE,
+                    # BOM_METAL_SURFACE_TRACE: the window identity line this probe reads
+                    env.update(BOM_METAL_MAX_FPS='30', BOM_METAL_VSYNC='0', BOM_CPU_RUNTIME=metalsharp.ENGINE, BOM_METAL_SURFACE_TRACE='1',
                                BOM_GAME_HOST_EXEC=str(executable))
                     report_arg = 'Z:' + str(report).replace('/', '\\')
                     if mode == 'launcher':

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The prebuilt Windows 10 Edition (UWP) DLLs that release CI packages.
 
-scripts/build-uwp-overlay.py builds them from Blockintosh Wine 6.0's Wine source, wine-uwp and patches/uwp: x86_64 DLLs
-for Rosetta (x86_64-windows, overlay.json) and, with --arch arm64, ARM64X DLLs for FEX (aarch64-windows,
+scripts/build-uwp-overlay.py builds them from the pinned Blockintosh Wine's source, wine-uwp and patches/uwp: x86_64 DLLs
+for Rosetta (x86_64-windows, overlay.json, which must name ROSETTA_WINE_COMMIT) and, with --arch arm64, ARM64X DLLs for FEX (aarch64-windows,
 overlay-aarch64.json, which must name the pinned FEX runtime's Wine commit). CI
 has neither that source tree nor Wine's tools, so, like the GDK runtime (assets/compiled-gdk), they are built on a Mac
 and committed: assets/compiled-uwp holds them as one deterministic uwp-build.tar.xz with the record the build writes.
@@ -28,6 +28,8 @@ ARCHIVE = 'uwp-build.tar.xz'
 RECORD = 'overlay.json'
 # Each lane's DLL folder and record: Rosetta's x86_64 DLLs, and FEX's ARM64X ones (build-uwp-overlay.py --arch arm64).
 LANES = {'x86_64-windows': RECORD, 'aarch64-windows': 'overlay-aarch64.json'}
+# Rosetta's Blockintosh Wine 9.0 is built from this commit of MetalSharp Wine's x86_64 Wine (blockintosh-wine BASES.txt).
+ROSETTA_WINE_COMMIT = 'b966080aa955b3914899a8a69c7919221cb86ca2'
 
 
 def digest(data):
@@ -55,12 +57,16 @@ def lane_problems(folder, lane, record_name, root=ROOT):
     found = []
     if record.get('blockintoshPatches') != patches(root):
         found.append('built with other patches than patches/uwp')
+    # Each set replaces the runtime's own system DLLs (kernelbase, combase, ws2_32), so it must come from the pinned
+    # Blockintosh Wine's source: rebuild it whenever that runtime changes. (A ws2_32 from an earlier Wine could not
+    # send a datagram on Blockintosh Wine 8.0, and Minecraft crashed on its Play screen.)
     if lane == 'aarch64-windows':
-        # FEX's set replaces the runtime's own ARM64X system DLLs (kernelbase, combase), so it must come from the
-        # pinned Blockintosh Wine's source: rebuild it whenever that runtime changes.
         pinned = json.loads((root / 'sources.lock.json').read_text())['metalsharp_blockintosh']['wineCommit']
         if record.get('sourceCommit') != pinned:
             found.append('built from Wine ' + str(record.get('sourceCommit')) + ', not the pinned FEX runtime\'s ' + pinned)
+    elif record.get('sourceCommit') != ROSETTA_WINE_COMMIT:
+        found.append('built from Wine ' + str(record.get('sourceCommit')) + ', not the pinned Rosetta runtime\'s '
+                     + ROSETTA_WINE_COMMIT)
     files = record.get('files') or {}
     present = {path.name for path in (folder / lane).glob('*.dll')}
     if not files or present != set(files):

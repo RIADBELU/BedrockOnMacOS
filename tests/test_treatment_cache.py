@@ -103,6 +103,16 @@ class TreatmentCacheTests(unittest.TestCase):
         self.assertEqual((backups[1] / relative).read_text(), 'new generation')
         self.assert_kept()
 
+    def test_keeps_only_the_newest_backups(self):
+        import launcher_caches
+        made = []
+        for _ in range(launcher_caches.KEEP_TREATMENT_BACKUPS + 2):
+            self.make_caches()
+            made.append(self.clear())
+        folder = self.data / 'backups/treatment-cache' / self.identifier / 'release'
+        self.assertEqual(sorted(folder.iterdir()), sorted(made[-launcher_caches.KEEP_TREATMENT_BACKUPS:]))
+        self.assert_kept()
+
     def test_opt_in_defaults_off_and_does_not_leak_between_profiles_or_editions(self):
         env = {cache.ENVIRONMENT: 'stale inherited choice', 'KEEP': 'yes'}
         cache.configure_launch(self.identifier, env)

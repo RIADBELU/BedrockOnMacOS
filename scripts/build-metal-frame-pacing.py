@@ -13,7 +13,7 @@ def build(output):
     subprocess.run(['xcrun', 'clang', '-arch', 'x86_64', '-arch', 'arm64', '-dynamiclib', '-fobjc-arc',
                     '-mmacosx-version-min=14.0', '-Wall', '-Wextra', '-Werror',
                     '-framework', 'Foundation', '-framework', 'QuartzCore', '-framework', 'AppKit',
-                    '-framework', 'Metal', '-framework', 'MetalFX', '-framework', 'GameController', '-lc++',
+                    '-framework', 'Metal', '-framework', 'MetalFX', '-framework', 'GameController', '-framework', 'IOKit', '-lc++',
                     '-Wl,-headerpad_max_install_names',
                     ROOT / 'native/metal_frame_pacing.m', ROOT / 'native/clipboard_shortcuts.m',
                     ROOT / 'native/metal_hang_trace.m', ROOT / 'native/metal_fx_trace.mm',

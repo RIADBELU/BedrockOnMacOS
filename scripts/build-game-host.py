@@ -16,6 +16,8 @@ BUNDLE = ROOT / 'artifacts/MinecraftGameHost.app'
 RESOURCES = ROOT / 'native/MinecraftGameHost/Resources'
 UWP_BUNDLE_NAME = 'MinecraftUWPGameHost.app'
 UWP_FEX_BUNDLE_NAME = 'MinecraftUWPFEXGameHost.app'
+# Hosts this run built, checked together once built (check_identities)
+BUILT = []
 
 
 # A FEX host for a MetalSharp Wine signed with the cross-architecture entitlement (Blockintosh Wine): that
@@ -76,6 +78,42 @@ def sign_fex_host(bundle):
         os.unlink(handle.name)
 
 
+# The x86_64 loader's reservations the host can reproduce (native/MinecraftGameHost/main.c)
+LOW_RESERVE = (0x1000, 0x1fffff000)
+TOP_DOWN_RESERVE = (0x7ff000000000, 0x1ff0000)
+
+
+def loader_segments(loader):
+    """{segment name: (vmaddr, vmsize)} of a Mach-O, from otool."""
+    output = subprocess.run(['/usr/bin/otool', '-l', str(loader)], check=True, capture_output=True, text=True).stdout
+    segments, name, address = {}, None, None
+    for line in output.splitlines():
+        fields = line.split()
+        if fields[:1] == ['segname']:
+            name = fields[1]
+        elif fields[:1] == ['vmaddr'] and name:
+            address = int(fields[1], 16)
+        elif fields[:1] == ['vmsize'] and name and address is not None:
+            segments[name] = (address, int(fields[1], 16))
+            name = address = None
+    return segments
+
+
+def loader_reserves_top_down(engine):
+    """Whether the runtime's x86_64 loader (the one ntdll execs, lib/wine/x86_64-unix/wine) reserves the top-down
+    range as well as the low one. A loader with other reservations fails the build: the host would not match it."""
+    loader = Path(engine) / 'lib/wine/x86_64-unix/wine'
+    if not loader.is_file():
+        raise SystemExit('The Wine runtime has no x86_64 loader to match: ' + str(loader))
+    reserved = {name: span for name, span in loader_segments(loader).items() if name.startswith('WINE_')}
+    if reserved.get('WINE_RESERVE') != LOW_RESERVE or set(reserved) - {'WINE_RESERVE', 'WINE_TOP_DOWN'} or \
+            reserved.get('WINE_TOP_DOWN', TOP_DOWN_RESERVE) != TOP_DOWN_RESERVE:
+        raise SystemExit('The Wine loader reserves ' + ', '.join(f'{name} {start:#x}+{size:#x}' for name, (start, size)
+                                                                in sorted(reserved.items())) +
+                         '; update native/MinecraftGameHost/main.c to match it.')
+    return 'WINE_TOP_DOWN' in reserved
+
+
 def build_bundle(bundle, name, identifier, icon_name, digest, *, engine=ENGINE, relative=False, architecture='x86_64',
                  icon_env=None):
     fex_signed = architecture == 'arm64' and all(FEX_SIGNING.values())
@@ -112,9 +150,14 @@ def build_bundle(bundle, name, identifier, icon_name, digest, *, engine=ENGINE, 
     (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
     # ARM64 Wine uses x18 for the Windows TEB. Match its loader's SDK 12
     # build version so macOS preserves that register across system calls.
-    layout = (['-Wl,-platform_version,macos,15.0,12.0'] if architecture == 'arm64' else
-              ['-Wl,-no_pie', '-Wl,-pagezero_size,0x1000', '-Wl,-image_base,0x200000000',
-               '-Wl,-segaddr,WINE_RESERVE,0x1000', '-Wl,-segaddr,WINE_TOP_DOWN,0x7ff000000000'])
+    if architecture == 'arm64':
+        layout = ['-Wl,-platform_version,macos,15.0,12.0']
+    else:
+        top_down = loader_reserves_top_down(engine)
+        layout = ['-Wl,-no_pie', '-Wl,-pagezero_size,0x1000', '-Wl,-image_base,0x200000000',
+                  '-Wl,-segaddr,WINE_RESERVE,0x1000', '-DBOM_TOP_DOWN_RESERVE=' + ('1' if top_down else '0')]
+        if top_down:
+            layout.append('-Wl,-segaddr,WINE_TOP_DOWN,0x7ff000000000')
     subprocess.run(['xcrun', 'clang', '-arch', architecture, '-mmacosx-version-min=' + ('15.0' if architecture == 'arm64' else '14.0'),
                     '-Wall', '-Wextra', '-Wno-deprecated-declarations',
                     *layout,
@@ -129,7 +172,35 @@ def build_bundle(bundle, name, identifier, icon_name, digest, *, engine=ENGINE, 
         subprocess.run(['codesign', '--force', '--sign', '-', str(bundle)], check=True)
     subprocess.run(['codesign', '--verify', '--strict', str(bundle)], check=True)
     subprocess.run([str(binary), '--verify'], check=True)
+    BUILT.append((bundle, engine, architecture == 'x86_64' or fex_signed))
     print(bundle)
+
+
+def check_identities(skip=False):
+    """Run each built host on a real Windows program and fail the build if Wine took the process away from it
+    (scripts/game_host_identity.py), as Blockintosh Wine 9.0's Rosetta AVX re-exec did. One scratch prefix per runtime."""
+    import tempfile
+    from game_host_identity import HostIdentityError, check
+    if skip or os.environ.get('BOM_SKIP_HOST_IDENTITY_CHECK') == '1':
+        print('Skipped the game host identity check.', flush=True)
+        return
+    prefixes = {}
+    with tempfile.TemporaryDirectory(prefix='bom-host-identity-prefixes-') as scratch:
+        try:
+            for bundle, engine, runnable in BUILT:
+                if not runnable:
+                    # macOS kills an ad-hoc arm64 host under this Wine; release signing signs it and checks it again
+                    print('Identity check skipped for ' + bundle.name + ': not signed with the Wine profile yet.', flush=True)
+                    continue
+                prefix = prefixes.setdefault(engine, Path(scratch) / str(len(prefixes)))
+                check(bundle / 'Contents/MacOS/MinecraftGameHost', engine / 'bin/wine', prefix=prefix)
+                print('Game host identity verified: ' + bundle.name + ' stays the game\'s process under Wine.', flush=True)
+        except HostIdentityError as error:
+            raise SystemExit('Game host identity check failed: ' + str(error)) from None
+        finally:
+            for engine, prefix in prefixes.items():
+                subprocess.run([str(engine / 'bin/wineserver'), '-w'], env=dict(os.environ, WINEPREFIX=str(prefix)),
+                               capture_output=True, timeout=60)
 
 
 # Minecraft Dungeons, Dungeons II and Legends: their own Dock apps per lane, named as launcher_dungeons.HOST_NAMES names them
@@ -177,7 +248,15 @@ def main():
     parser.add_argument('--uwp-only', action='store_true',
                         help='build only the Windows 10 Edition host (release assembly, whose Wine archive has the others); '
                              'with --architecture arm64, the FEX one')
+    parser.add_argument('--skip-identity-check', action='store_true',
+                        help='do not run each host on a Windows program to check Wine keeps it as the game\'s process '
+                             '(also BOM_SKIP_HOST_IDENTITY_CHECK=1)')
     args = parser.parse_args()
+    build(args)
+    check_identities(args.skip_identity_check)
+
+
+def build(args):
     args.engine_root = args.engine_root.resolve()
     args.output_root = args.output_root.resolve()
     runtime = args.engine_root / ('lib/wine/' + ('aarch64' if args.architecture == 'arm64' else 'x86_64') + '-unix/ntdll.so')

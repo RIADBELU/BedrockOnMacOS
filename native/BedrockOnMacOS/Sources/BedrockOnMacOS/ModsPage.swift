@@ -30,6 +30,8 @@ struct ContentSnapshot: Decodable {
     let worldActivity: [WorldSaveDay]
     let packs: [InstalledPack]
     let gameSession: GameSessionStatus
+    /// Polled while the launcher is busy, as it is for the whole of a Dungeons or Legends game
+    var dungeonsRunning: [String]? = nil
 }
 struct WorldSaveDay: Codable, Identifiable {
     let day: String
@@ -187,11 +189,14 @@ struct ModsPage: View {
                 HStack(spacing: 8) {
                     ModTab(title: "Discover", selected: !installedTab && !enhancementsTab) { installedTab = false; enhancementsTab = false }
                     ModTab(title: "Installed", selected: installedTab && !enhancementsTab) { installedTab = true; enhancementsTab = false }
-                    ModTab(title: "Enhancements", selected: enhancementsTab) { enhancementsTab = true }
+                    // Enhancements are Windows tools (LeviLamina, BetterRTX, DLL injection): not for an iOS edition build.
+                    if model.selectedBuild?.edition != "ios" {
+                        ModTab(title: "Enhancements", selected: enhancementsTab) { enhancementsTab = true }
+                    }
                     Spacer()
                     Text(enhancementsTab ? "OPTIONAL TOOLS" : "POWERED BY CURSEFORGE").font(.system(size: 8, weight: .heavy)).tracking(1.1).foregroundStyle(LauncherTheme.muted)
                 }
-                if enhancementsTab {
+                if enhancementsTab && model.selectedBuild?.edition != "ios" {
                     EnhancementsView()
                 } else {
                 DashboardFrame {
@@ -221,6 +226,7 @@ struct ModsPage: View {
                         }.launcherAnimation(value: installedTab)
                     }.padding(8)
                 }
+                if installedTab { GlobalSkinPacksSection() }
                 LauncherNote("Install into a profile, then activate packs in Minecraft’s world settings. Worlds and templates appear in Minecraft’s world library.")
                 }
             }

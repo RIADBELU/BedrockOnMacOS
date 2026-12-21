@@ -51,7 +51,8 @@ class GraphicsTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {'futureSetting': True, 'graphicsBackend': 'd3dmetal'})
         self.assertEqual(metadata.read_bytes(), original)
         self.assertEqual(save.read_bytes(), b'precious legacy data')
-        self.assertEqual(graphics.read_backend(other['id']), 'd3dmetal')
+        # a profile without settings follows the automatic defaults: Mullion
+        self.assertEqual(graphics.read_backend(other['id']), 'dxmt')
         self.assertFalse(graphics.settings_path(other['id']).exists())
         self.assertEqual(profiles.SUPPORTED_ENGINES, ('mcsoda-x64', 'metalsharp-fex'))
         self.assertIn('gamehub-fex', profiles.find_profile(self.profile['id'])['prefixes'])
@@ -70,7 +71,7 @@ class GraphicsTests(unittest.TestCase):
         self.assertFalse(runtime_compat.enabled())
 
     def test_each_renderer_uses_its_complete_pair_and_clears_inherited_graphics(self):
-        for backend in (b for b in graphics.BACKENDS if b != 'fex-vkd3d'):
+        for backend in (b for b in graphics.APPLE_SILICON_BACKENDS if b != 'fex-vkd3d'):
             plan = graphics.runtime_plan(backend, self.data)
             for name in plan['missing']:
                 if name == 'GPTK 3.0 stable version metadata':
@@ -87,7 +88,7 @@ class GraphicsTests(unittest.TestCase):
             configured = graphics.apply_environment(backend, env, self.data)
             self.assertEqual(env['KEEP'], 'yes')
             if backend.startswith('fex-'):
-                self.assertEqual(env['GRAPHICS_BACKEND'], 'vkd3d' if backend == 'fex-vkd3d' else 'dxmt')
+                self.assertEqual(env['GRAPHICS_BACKEND'], {'fex-d3dmetal': 'd3dmetal'}.get(backend, 'dxmt'))
                 self.assertNotEqual(env.get('WINE_SONAME_LIBVULKAN'), 'old-vulkan')
                 self.assertNotIn('WINE_GPTK_LIBD3DSHARED_PATH', env)
                 self.assertNotIn('WINEDLLPATH_PREPEND', env)
@@ -120,6 +121,50 @@ class GraphicsTests(unittest.TestCase):
             pair = Path(env['WINEDLLPATH']).parent
             self.assertEqual(Path(env['WINE_GPTK_LIBD3DSHARED_PATH']).parent.parent, pair)
             self.assertEqual(pair, gptk3.installed_root() if backend.endswith('gptk3') else self.data / 'downloads/gptk-4.0-3')
+
+    def test_gptk4_on_fex_upscales_through_wines_second_renderer_variable(self):
+        config = 'd3d12.metalSpatialUpscale=True;d3d12.metalSpatialUpscaleFactor=1.5'
+        env = {'GRAPHICS_BACKEND': 'dxmt', 'MULLION_CONFIG': 'stale'}
+        graphics.fex_gptk_display(env)
+        self.assertEqual(env, {'GRAPHICS_BACKEND': 'd3dmetal'})
+        env.update(BOM_METALFX_SPATIAL_FACTOR='1.5', D3DMETAL_METALFX_CONFIG=config)
+        for _ in range(2):   # both the launch and the renderer's environment ask for it
+            graphics.fex_gptk_display(env)
+            self.assertNotIn('GRAPHICS_BACKEND', env)
+            self.assertEqual(env['ACTIVE_GRAPHICS_BACKEND'], 'd3dmetal')
+            self.assertEqual(env['MULLION_CONFIG'], config)
+        for name in ('BOM_METALFX_SPATIAL_FACTOR', 'D3DMETAL_METALFX_CONFIG'):
+            env.pop(name)
+        graphics.fex_gptk_display(env)
+        self.assertEqual(env, {'GRAPHICS_BACKEND': 'd3dmetal'})
+
+    def test_gptk4_on_fex_follows_gptk4s_ray_tracing_and_metal_rules(self):
+        with patch.object(graphics, 'default_metal3_fallback', return_value=True):
+            plan = lambda **options: graphics.runtime_plan('fex-d3dmetal', self.data, **options)['environment']
+            self.assertEqual({key: value for key, value in plan().items() if key.startswith('D3DM_')},
+                             {'D3DM_SUPPORT_DXR': '0', 'D3DM_MTL4': '0'})
+            self.assertNotIn('D3DM_SUPPORT_DXR', plan(dxr=True))
+            self.assertEqual(plan(metal3_fallback=False)['D3DM_MTL4'], '1')
+        with self.assertRaises(ValueError):
+            graphics.runtime_plan('fex-d3dmetal', self.data, d3d11_only=True)
+
+    def test_directx11_launch_loads_a_d3d12_that_makes_no_device(self):
+        # Minecraft falls back to DirectX 11 when D3D12CreateDevice fails; a client DLL linking to d3d12.dll still loads
+        stub = self.data / 'directx11_d3d12.dll'
+        stub.write_bytes(b'MZ stub')
+        with patch.object(graphics, 'DIRECTX11_D3D12', stub):
+            plan = graphics.runtime_plan('d3dmetal', self.data, d3d11_only=True)
+            self.assertEqual(plan['overrides'], ['d3d11,dxgi=b', 'd3d12=n', 'd3d12core=d'])
+            self.assertEqual(plan['native'], {'d3d12.dll': str(stub)})
+            self.assertIn('DirectX 11', plan['description'])
+            self.assertNotIn(str(stub), plan['missing'])
+            self.assertEqual(graphics.runtime_plan('d3dmetal', self.data)['native'], {})
+            stage = self.data / 'stage'
+            stage.mkdir()
+            graphics.stage_native(plan, stage)
+            self.assertEqual((stage / 'd3d12.dll').resolve(), stub.resolve())
+            stub.unlink()
+            self.assertIn(str(stub), graphics.runtime_plan('d3dmetal', self.data, d3d11_only=True)['missing'])
 
     def test_missing_components_fail_before_changing_environment(self):
         env = {'KEEP': 'yes'}
@@ -299,7 +344,8 @@ class GraphicsTests(unittest.TestCase):
                 self.assertIsNone(graphics.runtime_plan(backend, dxr=True)['environment'].get('D3DM_SUPPORT_DXR'))
                 self.assertEqual(graphics.runtime_plan(backend, dxr=False)['environment'].get('D3DM_SUPPORT_DXR'), '0')
         import launcher_metalfx as gptk
-        with mock.patch.object(graphics, 'read_settings', return_value={}):
+        with mock.patch.object(graphics, 'read_settings', return_value={}), \
+                mock.patch('launcher_defaults.automatic', return_value=False):
             self.assertFalse(gptk.ray_tracing('default', 'd3dmetal'))
             self.assertTrue(gptk.ray_tracing('default', 'd3dmetal-gptk3'))
         with mock.patch.object(graphics, 'read_settings', return_value={'gptk4RayTracing': True, 'gptk3RayTracing': False}):
@@ -324,7 +370,9 @@ class GraphicsTests(unittest.TestCase):
         with mock.patch.object(graphics, 'read_settings', return_value={}):
             env = {'BOM_METALFX_SPATIAL_FACTOR': '2'}
             gptk.configure_launch('default', env, 'd3dmetal')
-            self.assertEqual(env, {'BOM_GPTK_METALFX_SCALE': 'off'})
+            # a profile without a settings file starts at the automatic 1.5x
+            self.assertEqual(env['BOM_GPTK_METALFX_SCALE'], '1.5')
+            self.assertEqual(env['BOM_METALFX_SPATIAL_FACTOR'], '1.5')
 
     def test_gptk_automatic_sharpening_follows_the_scale_and_a_chosen_amount_wins(self):
         import launcher_metalfx as gptk

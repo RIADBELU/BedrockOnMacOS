@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en" prefix="og: https://ogp.me/ns#"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101114"><meta name="description" content="Every Blockintosh setting explained: what it does, its default, what it needs, when it applies and what to try when ray tracing, DLSS or another option doesn’t work.">
+<link rel="canonical" href="https://blockintosh.multision.dev/settings.html">
+<meta property="og:site_name" content="Blockintosh"><meta property="og:type" content="website"><meta property="og:url" content="https://blockintosh.multision.dev/settings.html">
+<meta property="og:title" content="Settings guide — Blockintosh"><meta property="og:description" content="Every Blockintosh setting explained: what it does, its default, what it needs, when it applies and what to try when ray tracing, DLSS or another option doesn’t work.">
+<meta property="og:image" content="https://blockintosh.multision.dev/assets/blockintosh-icon.png?v=d4971e7a97"><meta property="og:image:secure_url" content="https://blockintosh.multision.dev/assets/blockintosh-icon.png?v=d4971e7a97"><meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1024"><meta property="og:image:height" content="1024"><meta property="og:image:alt" content="Blockintosh app icon">
+<meta name="twitter:card" content="summary"><meta name="twitter:title" content="Settings guide — Blockintosh"><meta name="twitter:description" content="Every Blockintosh setting explained: what it does, its default, what it needs, when it applies and what to try when ray tracing, DLSS or another option doesn’t work."><meta name="twitter:image" content="https://blockintosh.multision.dev/assets/blockintosh-icon.png?v=d4971e7a97"><meta name="twitter:image:alt" content="Blockintosh app icon">
+<title>Settings guide — Blockintosh</title>
+<link rel="icon" href="favicon.ico?v=app-icon-1" type="image/x-icon" sizes="16x16 32x32 48x48">
+<link rel="icon" href="assets/favicon-16.png?v=0f1e5c75d7" type="image/png" sizes="16x16">
+<link rel="icon" href="assets/favicon-32.png?v=875de6e576" type="image/png" sizes="32x32">
+<link rel="icon" href="assets/favicon-48.png?v=90eec083a4" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=102a3b5a23" sizes="180x180">
+<link rel="stylesheet" href="styles.css?v=33"></head><body>
+<a class="skip-link" href="#main">Skip to content</a>
+<svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3V10Z"/><path d="M9 20v-7h6v7"/></symbol>
+<symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10L3 7m9 5 9-5m-9 5v10"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></symbol>
+<symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-17a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><path d="m9 3 1-2h4l1 2 3 2 3 1 1 4-2 2v3l1 3-3 3-3-1h-3l-2 2-4-1-1-3-2-3-2-1v-4l2-1 2-3 1-3 4-1Z" transform="translate(2 2) scale(.8)"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7V5Z"/></symbol>
+
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="apple" viewBox="0 0 24 24"><path d="M16.8 12.8c0-2 1.6-3 1.7-3.1-1-1.4-2.4-1.6-3-1.6-1.3-.2-2.5.8-3.2.8-.6 0-1.6-.8-2.7-.8-1.4 0-2.7.8-3.4 2-1.5 2.4-.4 6 1 8 .7 1 1.4 2 2.4 1.9 1 0 1.4-.6 2.7-.6s1.6.6 2.8.6c1.1 0 1.8-1 2.4-1.9.8-1.1 1.1-2.2 1.1-2.3-.1 0-1.8-.7-1.8-3ZM14.8 6.8c.5-.7 1-1.7.9-2.8-.9 0-2 .6-2.7 1.3-.6.6-1.1 1.6-1 2.7 1 .1 2.1-.5 2.8-1.2Z"/></symbol>
+</defs></svg>
+<header class="site-header"><div class="header-inner"><a class="brand" href="index.html" aria-label="Blockintosh home"><img class="pixel-logo" src="assets/blockintosh.svg" alt="" width="28" height="35">Blockintosh</a><nav class="desktop-nav" aria-label="Main navigation"><a href="features.html">Features</a><a href="forum.html">Forum</a><a href="changelog.html">Changelog</a><a href="docs.html">Documentation</a><a href="https://discord.gg/GhkEQ6zz9R" target="_blank" rel="noopener noreferrer">Discord ↗</a></nav><button class="menu-toggle icon-button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open navigation"><span></span><span></span><span></span></button></div><nav id="mobile-menu" aria-label="Mobile navigation" hidden><a href="features.html">Features</a><a href="forum.html">Forum</a><a href="changelog.html">Changelog</a><a href="docs.html">Documentation</a><a href="https://discord.gg/GhkEQ6zz9R" target="_blank" rel="noopener noreferrer">Discord ↗</a></nav></header>
+<main id="main"><section class="wrap page-intro"><span class="card-label">BLOCKINTOSH DOCUMENTATION</span><h1>Every setting,<br>explained.</h1><p>What each option does, what it needs and what to try when it doesn’t work.</p></section><div class="wrap article-layout"><aside class="article-nav" aria-label="On this page"><a href="#before-you-start">Before you start</a><a href="#bedrock-edition">Bedrock Edition</a><a href="#java-edition">Java Edition</a><a href="#dungeons-dungeons-ii-and-legends">Dungeons, Dungeons II and Legends</a><a href="#general-settings">General settings</a><a href="#settings-on-other-pages">Settings on other pages</a><a href="#when-an-experimental-feature-doesnt-work">When an experimental feature doesn&#x27;t work</a></aside><article class="prose"><p>What every setting in Blockintosh does, what it needs, when it takes effect and what to try when it doesn't work. Each game has a <strong>Settings</strong> tab at the end of its tabs, and <strong>General settings</strong> in the sidebar is for the launcher itself. This guide follows them from top to bottom, then covers the settings on other pages.</p>
+<p>Each setting in the app has a short note under it. Many also have a <strong>More about this</strong> link that opens a longer explanation, much of it from this guide.</p>
+<section id="before-you-start"><h2>Before you start</h2>
+<p>A few words come up again and again:</p>
+<ul><li>
+<strong>Profile.</strong> Blockintosh keeps worlds, add-ons and most settings per profile. A game's Settings tab shows the selected profile's name at the top. "For this profile" below means changing it doesn't affect your other profiles.
+</li><li>
+<strong>Runtime.</strong> How Minecraft for Windows, which is made for Intel and AMD processors, runs on your Mac: <strong>Rosetta</strong> or <strong>FEX</strong>. See <a href="#runtime">Runtime</a>.
+</li><li>
+<strong>Renderer.</strong> What turns Minecraft's DirectX graphics into Metal, the Mac's graphics system: GPTK 4, GPTK 3, Mullion or VKD3D-Proton.
+</li><li>
+<strong>Next launch.</strong> Almost every setting is read when Minecraft starts. Change it with Minecraft closed, or close Minecraft completely and start it again. Most settings are greyed out while a game is running or the launcher is busy.
+</li><li>
+<strong>Experimental.</strong> Works on some Macs, builds and worlds but not all, and can change from one Blockintosh build to the next. Ray tracing and DLSS are experimental on most renderers.
+</li></ul>
+<h3 id="what-new-players-start-with">What new players start with</h3>
+<p>New profiles start with the settings below. A setting you change always wins, and profiles made by earlier Blockintosh versions keep the defaults they had.</p>
+<div class="table-scroll"><table><thead><tr><th>Your Mac</th><th>Runtime</th><th>Renderer</th><th>Ray tracing</th><th>DLSS</th><th>MetalFX upscaling</th></tr></thead><tbody><tr><td>macOS 15 to 27</td><td>Rosetta</td><td>Mullion</td><td>Off</td><td>Off</td><td>1.5x</td></tr><tr><td>macOS 28 and later</td><td>FEX</td><td>Mullion</td><td>Off</td><td>Off</td><td>1.5x</td></tr></tbody></table></div>
+<p>Ray tracing and DLSS start off because each takes hundreds of megabytes of memory, even at the main menu, which matters most on a Mac with 8 GB. Turn them on in Settings if your Mac has the memory to spare. GPTK, if you switch to it, starts the same way. When you turn DLSS on, it starts at Ultra Performance on M1 to M4 Macs and at Performance on M5 and later. The Metal performance HUD starts off. Blockintosh Intel always starts on DXVK.</p>
+</section>
+<section id="bedrock-edition"><h2>Bedrock Edition</h2>
+<p>Bedrock Edition's <strong>Settings</strong> tab, from top to bottom.</p>
+<h3 id="display-performance">Display &amp; performance</h3>
+<p>These control how Minecraft's frames are drawn and paced.</p>
+<h4 id="hidpi-resolution">HiDPI resolution</h4>
+<p>Renders Minecraft at your display's full Retina resolution. The picture is sharper but the GPU has about four times the pixels to draw, so frame rates drop. Off renders at the display's point size and scales it up.</p>
+<ul><li>
+<strong>Default:</strong> off.
+</li><li>
+<strong>Applies:</strong> to this profile, from the next launch. Changing it restarts the profile's Wine session.
+</li><li>
+<strong>Greyed out</strong> while MetalFX spatial upscaling is on: upscaling chooses the render size itself and still shows a full-resolution picture.
+</li><li>
+Not shown for Minecraft for iOS, which always renders at the display's own scale, and not used by the Dungeons games.
+</li></ul>
+<h4 id="vsync-and-frame-limit">VSync and Frame limit</h4>
+<p><strong>VSync</strong> waits for your display's refresh before showing each frame, so the picture doesn't tear. Turning it off can lower input delay, at the cost of more power, more heat and possible tearing.</p>
+<p><strong>Frame limit</strong> is the most frames per second Minecraft draws: Unlimited, 30, 60, 90, 120, 144, 165 or 240. It's a ceiling, not a promise; the frame rate still depends on the scene and your graphics settings. Blockintosh paces frames itself and sets Minecraft's own frame-rate limits to Unlimited, so set the limit here rather than in Minecraft's video settings.</p>
+<ul><li>
+<strong>Defaults:</strong> VSync on, frame limit Unlimited.
+</li><li>
+<strong>Saved</strong> only when you press <strong>Apply frame pacing</strong>, with Minecraft closed. Minecraft's options file is backed up first. The label beside the button says which edition you're changing: Release, Preview, Windows 10 (UWP) or iOS. Each keeps its own; select a build of the other edition to change it.
+</li><li>
+<strong>Applies</strong> from the next launch.
+</li><li>
+<strong>Greyed out</strong> until you've launched that edition once, because Minecraft creates its settings file on first launch.
+</li><li>
+<strong>Minecraft for iOS:</strong> its own VSync option stays locked; these apply instead. With VSync off it runs as fast as your Mac allows, or at the frame limit.
+</li></ul>
+<h3 id="runtime">Runtime</h3>
+<h4 id="rosetta-or-fex">Rosetta or FEX</h4>
+<p>Both runtimes are Blockintosh Wine; they differ in how they translate Minecraft's Intel code for Apple silicon.</p>
+<ul><li>
+<strong>Rosetta</strong> is Apple's translator, part of macOS. Blockintosh's Intel version of Wine runs on it, with GPTK 4, GPTK 3 or Mullion for graphics. Rosetta must be installed; if it isn't, Play tells you to run <code>softwareupdate --install-rosetta</code> in Terminal.
+</li><li>
+<strong>FEX</strong> is an open-source translator that comes inside Blockintosh Wine. Wine runs natively on Apple silicon and FEX translates only the game, with Mullion, VKD3D-Proton or GPTK 4 for graphics. It needs macOS 27 or later and nothing else; on an older macOS its button is greyed out and Blockintosh uses Rosetta.
+<p>The runtime is for every profile and applies from the next launch. Each runtime keeps its own renderer and graphics settings, and worlds and add-ons are shared between them. New players start on FEX on macOS 28 and later and on Rosetta before that. The <strong>Wine</strong> line under the buttons shows the exact Wine version.</p>
+</li></ul>
+<p><strong>If Minecraft won't start,</strong> try the other runtime and read the launch log (<strong>Launcher activity → OPEN LAUNCH LOGS</strong>) for the reason.</p>
+<p>Windows 10 Edition builds on FEX always use Mullion. If this Blockintosh has no FEX components for them, the FEX button is greyed out while one is selected and they start on GPTK 3.</p>
+<h4 id="renderer">Renderer</h4>
+<p>A renderer turns Minecraft's DirectX graphics into Metal. Each profile keeps its own, applied from the next launch. A greyed-out button means your Mac doesn't meet that renderer's macOS requirement or its files are missing. Before macOS 27, GPTK 4 is greyed out and a profile that had it plays on GPTK 3.</p>
+<p>On <strong>Rosetta</strong>:</p>
+<div class="table-scroll"><table><thead><tr><th>Renderer</th><th>Needs</th><th>Notes</th></tr></thead><tbody><tr><td>GPTK 4</td><td>macOS 27</td><td>Apple's Game Porting Toolkit 4. Ray tracing is experimental on it.</td></tr><tr><td>GPTK 3</td><td>macOS 15.4</td><td>Apple's Game Porting Toolkit 3. If its button is greyed out, use <strong>Install &amp; use GPTK 3</strong> below it.</td></tr><tr><td>Mullion</td><td>macOS 15</td><td>Blockintosh's own DirectX 12 and 11 renderer on Metal. New profiles start on it. Experimental: if Minecraft won't start, try a GPTK.</td></tr></tbody></table></div>
+<p>On <strong>FEX</strong>:</p>
+<div class="table-scroll"><table><thead><tr><th>Renderer</th><th>Needs</th><th>Notes</th></tr></thead><tbody><tr><td>Mullion</td><td>macOS 27</td><td>Blockintosh's own DirectX 12 renderer on Metal. New profiles start on it. Experimental: if Minecraft won't start, try VKD3D-Proton.</td></tr><tr><td>VKD3D-Proton</td><td>macOS 27</td><td>Turns DirectX 12 into Vulkan, which MoltenVK runs on Metal. Profiles from earlier Blockintosh versions keep it until you change it.</td></tr><tr><td>GPTK 4</td><td>macOS 27</td><td>Apple's Game Porting Toolkit 4 for Apple silicon, with DirectX 12 and 11. It shares its ray tracing, DLSS, upscaling and Metal 3 fallback settings with GPTK 4 on Rosetta. Experimental: if Minecraft won't start, try Mullion.</td></tr></tbody></table></div>
+<p>Mullion and VKD3D-Proton share FEX's ray tracing, DLSS and upscaling settings.</p>
+<p>On <strong>Blockintosh Intel</strong>, DXVK (DirectX 11, any Intel Mac GPU) is the default. VKD3D-Proton (DirectX 12) is experimental and needs an AMD Radeon GPU; go back to DXVK if it doesn't start. MetalFX, ray tracing and DLSS are for Apple silicon only.</p>
+<p>If you use Arke, changing the renderer or any graphics setting below first asks you to confirm, and then stops Arke's automatic settings for that profile.</p>
+<h4 id="renderer-settings">Renderer settings</h4>
+<p>Open <strong>&lt;renderer&gt; settings</strong> under the renderer buttons. What you see depends on the renderer: GPTK 4 and GPTK 3 share one set, Rosetta's Mullion has its own, and Mullion and VKD3D-Proton on FEX share a third. Windows 10 Edition builds and the Dungeons games only show MetalFX spatial upscaling, sharpening and the HUD.</p>
+<h5 id="ray-tracing-rtx">Ray tracing (RTX)</h5>
+<p>Ray tracing draws real reflections, shadows and light. This switch lets the renderer offer it to Minecraft; Minecraft still has to turn it on.</p>
+<p>To see ray tracing:</p>
+<ol><li>
+Turn the switch on, with Minecraft closed.
+</li><li>
+Start Minecraft and activate an RTX resource pack, or open a world that comes with one. Vibrant Visuals is a different look and doesn't need this.
+</li><li>
+Turn on ray tracing in Minecraft's video settings.
+</li></ol>
+<div class="table-scroll"><table><thead><tr><th>Renderer</th><th>What it does</th><th>Default</th></tr></thead><tbody><tr><td>GPTK 4</td><td>Experimental. GPTK 4 alone closes the game when a ray-traced world loads; Blockintosh moves its ray-tracing data to GPU-only memory so the world renders.</td><td>Off</td></tr><tr><td>GPTK 3</td><td>DirectX Raytracing through GPTK 3.</td><td>Off for new players, on for earlier profiles</td></tr><tr><td>Mullion (Rosetta)</td><td>Experimental. Mullion's DirectX Raytracing; Blockintosh reports an NVIDIA RTX GPU so Minecraft offers it.</td><td>Off</td></tr><tr><td>FEX (Mullion and VKD3D-Proton)</td><td>Experimental. Mullion's DirectX Raytracing, or MoltenVK's ray tracing on VKD3D-Proton, with the same NVIDIA RTX identity.</td><td>Off</td></tr><tr><td>GPTK 4 on FEX</td><td>Experimental. The same switch as GPTK 4 on Rosetta.</td><td>Off</td></tr></tbody></table></div>
+<p>GPTK 4 and GPTK 3 keep separate switches. DLL injection's DirectX 11 setting turns ray tracing off while it's on.</p>
+<p><strong>On FEX, with ray tracing on and spatial upscaling Off, Blockintosh uses DLSS at launch even if the DLSS switch is off.</strong> Ray tracing is heavy and DLSS keeps it playable. Pick a spatial factor if you'd rather upscale that way.</p>
+<p><strong>If ray tracing doesn't show up:</strong></p>
+<ul><li>
+Check the switch is on for the renderer you're actually using (the <strong>Graphics</strong> line under the runtime buttons).
+</li><li>
+Close Minecraft completely and start it again; the switch is read at launch.
+</li><li>
+Check the RTX pack is active (in the world's or the global resource packs), then look for ray tracing in Minecraft's video settings.
+</li><li>
+Read the launch log. FEX and Mullion print a line like <code>ray tracing: on (Mullion)</code>; if it says off, the switch didn't apply.
+</li><li>
+On GPTK 4, if Minecraft closes as ray tracing turns on, try GPTK 3.
+</li><li>
+If it's slow, use DLSS or a shorter render distance.
+</li></ul>
+<h5 id="dlss-via-metalfx">DLSS via MetalFX</h5>
+<p>DLSS is NVIDIA's upscaler: the game renders fewer pixels and DLSS fills in the detail, for a higher frame rate. Macs have no NVIDIA GPU, so Blockintosh runs DLSS on Apple's MetalFX. Minecraft offers DLSS with ray tracing, so keep ray tracing on as well, then choose DLSS as the upscaler in Minecraft's video settings.</p>
+<ul><li>
+<strong>GPTK:</strong> Apple's DLSS-to-MetalFX bridge, with an NVIDIA GPU reported to Minecraft. It runs GPTK on Metal 3.
+</li><li>
+<strong>VKD3D-Proton:</strong> DLSS on MetalFX's temporal scaler.
+</li><li>
+<strong>Mullion:</strong> DLSS on MetalFX when the game version includes DLSS. Ray Reconstruction needs macOS 26 or later; Frame Generation needs macOS 27 and a game version that has it.
+</li><li>
+<strong>Default:</strong> off.
+</li><li>
+<strong>Applies</strong> from the next launch.
+<p>DLSS and MetalFX spatial upscaling don't stack: turning DLSS on sets spatial upscaling to Off, and picking a spatial factor turns DLSS off.</p>
+</li></ul>
+<p><strong>If DLSS isn't offered in Minecraft:</strong> check ray tracing is on in Minecraft with an RTX pack, close Minecraft completely and start it again, and read the DLSS line in the launch log.</p>
+<h5 id="dlss-quality">DLSS quality</h5>
+<p>The size DLSS renders at before upscaling to the window: <strong>Ultra Performance</strong> at a third, <strong>Performance</strong> at half, <strong>Balanced</strong> at 58% and <strong>Quality</strong> at two thirds. Lower is faster and softer. Minecraft always asks for Quality with ray tracing, so Blockintosh uses this choice whatever mode the game asks for.</p>
+<ul><li>
+<strong>Defaults:</strong> see <a href="#what-new-players-start-with">What new players start with</a>. Earlier profiles use Quality on GPTK and Performance on FEX and Rosetta's Mullion.
+</li><li>
+On GPTK, any choice but Quality loads a small Blockintosh DLL into the game to set the mode, the same way DLL injection does.
+</li><li>
+Only used with DLSS on; greyed out otherwise.
+</li></ul>
+<h5 id="metalfx-spatial-upscaling">MetalFX spatial upscaling</h5>
+<p>Minecraft renders at the window's size divided by the factor, then Apple's MetalFX scales the picture back up. <strong>1.5× · Quality</strong> is sharpest, <strong>2× · Performance</strong> fastest. It works in any world, with or without ray tracing, and needs no change in Minecraft.</p>
+<ul><li>
+<strong>Default:</strong> 1.5× for new players on every renderer; earlier profiles keep Off.
+</li><li>
+<strong>Applies</strong> from the next launch, and restarts the profile's Wine session.
+</li><li>
+While it's on, HiDPI resolution is set for you and DLSS turns off.
+</li><li>
+<strong>On GPTK</strong>, Blockintosh also turns off Minecraft's own upscaling option while it's on, so the picture isn't upscaled twice, and turns it back on when you set this to Off. Your own choice in Minecraft is left alone otherwise.
+</li><li>
+Each renderer family (GPTK, Rosetta's Mullion and FEX) keeps its own factor, shared with Windows 10 Edition builds and the Dungeons games on it.
+</li><li>
+<strong>Fanless MacBook Air on FEX:</strong> with ray tracing off, Blockintosh always uses 1.5× with DLSS off on a MacBook Air without a fan, whatever is set here, to keep it cool. With ray tracing on, it uses your factor, or 1.5× if this is Off, unless you turn DLSS on.
+</li></ul>
+<h5 id="metalfx-sharpening">MetalFX sharpening</h5>
+<p>Upscaled pictures look softer. Sharpening brings back detail after MetalFX, more where the picture is soft and less at hard edges.</p>
+<ul><li>
+<strong>Automatic</strong> (default) matches the factor: none at 1.5×, 10% at 1.75× and 15% at 2×. Off, 10%, 15% and 25% are fixed amounts.
+</li><li>
+Only with spatial upscaling on; from the next launch.
+</li></ul>
+<h5 id="use-metal-3-fallback-gptk-4">Use Metal 3 fallback (GPTK 4)</h5>
+<p>GPTK 4 can draw with Metal 4 or Metal 3. With Metal 4, macOS 27 (Golden Gate) can show Minecraft's menus purple or see-through. This switch keeps GPTK 4 on Metal 3, which doesn't have that problem.</p>
+<ul><li>
+<strong>Default:</strong> on (GPTK 4 needs macOS 27).
+</li><li>
+Turn it off only to try Metal 4. It doesn't lower GPTK 4's macOS requirement. DLSS on GPTK runs on Metal 3 either way.
+</li></ul>
+<h5 id="metal-performance-hud">Metal performance HUD</h5>
+<p>Apple's overlay with frame rate, frame time and GPU use, in the corner of the game. Off for new players; for every profile, from the next launch. A Quick launch shortcut keeps the setting it was made with.</p>
+<h4 id="advanced-compatibility">Advanced compatibility</h4>
+<p>Settings for diagnosing problems. Leave them off unless you need them. Not shown for the Dungeons games.</p>
+<ul><li>
+<strong>Gaming Services retry.</strong> Some Minecraft builds stop at launch because they ask for a newer Gaming Services than Blockintosh provides. With this on, Blockintosh starts that build once more, telling it the newer version is there. For every profile; off by default. A build that really uses newer Gaming Services features still needs a Blockintosh update, and the launch log says so. Not for Windows 10 Edition builds.
+</li><li>
+<strong>Detailed launch logging.</strong> Adds which Windows libraries load to the launch log, to find a component that's missing or rejected. Rosetta only; off by default.
+</li><li>
+<strong>Input latency tracing.</strong> Records input age and frame timing in the launch log, for reporting input lag. No keys, text or click positions are saved. Off by default; from the next launch.
+</li><li>
+<strong>Use three frame buffers.</strong> Lets one more frame queue up, as older builds did. It can raise the frame rate with no frame limit, but adds a frame of input delay. Off by default; from the next launch.
+<p>Every launch writes a log. Open them from <strong>Launcher activity → OPEN LAUNCH LOGS</strong>, and include the matching <code>.log</code> and <code>.events.jsonl</code> when you report a problem.</p>
+</li></ul>
+<h3 id="minecraft-startup">Minecraft startup</h3>
+<h4 id="treatment-cache-workaround">Treatment cache workaround</h4>
+<p>Some Macs freeze on Minecraft's menu on every launch after the first one that worked. Clearing Minecraft's <code>Flighting</code> and <code>treatments</code> folders (the experiment settings it downloads) fixes it until Minecraft downloads them again.</p>
+<ul><li>
+With the switch on, Blockintosh moves both folders into a dated backup before every launch of this profile and edition. Worlds, game options and sign-ins stay.
+</li><li>
+<strong>Back up &amp; clear caches now</strong> does it once, without turning the switch on. <strong>Open cache backups</strong> shows the backups in Finder.
+</li><li>
+Release and Preview keep their own switch: select a build of the other edition to change it. The <strong>Applies to</strong> line shows which one you're changing.
+</li><li>
+<strong>Default:</strong> off. Turn it on only if you see the freeze. It doesn't apply to the Dungeons games.
+</li></ul>
+<h3 id="game-files">Game files</h3>
+<ul><li>
+<strong>Open content folder</strong> shows the profile's worlds and packs in Finder.
+</li><li>
+<strong>Repair Windows environment</strong> sets up the selected profile's Windows files again, for when Minecraft won't start, for example with "exit 53". Worlds, add-ons, skins, settings and sign-ins are kept. Close Minecraft first.
+</li></ul>
+<h3 id="experimental">Experimental</h3>
+<p>Features still being tried out. They can change, or stop working, from one build to the next.</p>
+<ul><li>
+<strong>Windows 10 Edition (UWP) builds.</strong> Shows the Minecraft for Windows releases from before the GDK version, 0.x included, under <strong>Install a build (WIN 10)</strong>. Your Store account must own Minecraft for Windows; they sign in with the profile's Xbox account. They run on Rosetta with GPTK 4, GPTK 3 or Mullion, and on FEX with Mullion when this Blockintosh has the components. They have no ray tracing or DLSS. Most builds run on both runtimes; some only start on Rosetta with GPTK. Builds 0.16 to 1.0.0.16 have no mouse support in the game itself. Turning this off moves Install back to Release.
+</li><li>
+<strong>iOS edition (Blockintosh Native).</strong> Plays your own Minecraft for iOS natively with Metal, without Wine. To get it, Blockintosh installs <code>ipsw</code> from Homebrew, downloads the newest Minecraft for iOS your Apple Account owns, decrypts it on this Mac and adds it as a build. You need Homebrew and your own copy on your Apple Account. Its worlds are kept apart from your Windows builds, and LeviLamina, BetterRTX and DLL injection don't apply to it. Not on Blockintosh Intel.
+<ul><li>
+<strong>App Store country</strong> (on the iOS install page): the App Store country your Apple Account uses. Minecraft is downloaded from that country's store.
+</li></ul>
+</li><li>
+<strong>Xbox achievements.</strong> Sends the game's own Xbox Live events for the profile's Xbox account, as Minecraft for Windows does, so Xbox can grant achievements. Blockintosh never creates or changes events. Third-party clients are a gray area under Xbox's terms, so it's off by default. For this profile.
+</li></ul>
+<h3 id="quick-launch">Quick launch</h3>
+<p><strong>Create shortcut</strong> makes an app for the selected build and profile that you can open from Finder or add to Steam as a non-Steam game. It remembers the runtime, renderer and Metal HUD setting at the time you make it; make a new one after changing them.</p>
+</section>
+<section id="java-edition"><h2>Java Edition</h2>
+<p>Java Edition's <strong>Settings</strong> tab. <strong>Graphics</strong>, at the top, is for the selected installation: it switches between WineMetalGL (OpenGL 4.6 on Metal), Vulkan (Minecraft 26.2 and later) and Apple's OpenGL, and each installation keeps its own. The rest are defaults for every installation; an installation's own settings win.</p>
+<ul><li>
+<strong>Memory.</strong> The most memory an installation may use. 1 GB up to three quarters of your Mac's memory (at most 32 GB); 4 GB by default. Blockintosh suggests a value for your Mac.
+</li><li>
+<strong>Java versions.</strong> Each Minecraft version plays with the Java it asks for. Blockintosh downloads Azul Zulu when needed; choose your own Java for a version to use it instead.
+</li><li>
+<strong>Java arguments</strong> are added for every installation, before its own. <strong>Environment variables</strong> are one <code>NAME=value</code> per line.
+</li><li>
+<strong>Full screen / Window size.</strong> How the game window opens. Off, Minecraft chooses 854 × 480.
+</li><li>
+<strong>Launch hooks.</strong> Shell commands run before Minecraft starts (if it fails, Minecraft doesn't start), wrapping it, or after it quits, with <code>INST_ID</code>, <code>INST_NAME</code>, <code>INST_DIR</code>, <code>INST_MC_DIR</code> and <code>INST_JAVA</code> set, as Prism Launcher and the Modrinth App do.
+</li><li>
+<strong>While playing.</strong> Hide Blockintosh once Minecraft starts (off by default), and show it again when Minecraft quits (on by default).
+<p>An installation's own settings add:</p>
+</li></ul>
+<ul><li>
+<strong>Graphics.</strong> <strong>WineMetalGL</strong> (default) runs OpenGL 4.6 on Metal, so shader packs get their full features. <strong>Vulkan</strong> is Minecraft's own newer renderer, from version 26.2 on, with the MoltenVK in Blockintosh Wine. Mojang still calls it experimental, and mods that draw with OpenGL can fail on it. <strong>Apple OpenGL 4.1</strong> is the Mac's own; try it if a version or mod misbehaves. Versions that use LWJGL 2 always play with Apple's OpenGL. This choice wins over <strong>Graphics API</strong> in Minecraft's video settings.
+</li><li>
+<strong>Sodium</strong> (a faster renderer) and <strong>Iris</strong> (shader packs, needs Sodium), which switch the loader to Fabric if it was vanilla.
+</li><li>
+<strong>Memory from Settings</strong>, <strong>Custom window size</strong>, the account and Java arguments for that installation.
+</li></ul>
+</section>
+<section id="dungeons-dungeons-ii-and-legends"><h2>Dungeons, Dungeons II and Legends</h2>
+<p>Each game's <strong>Settings</strong> tab has the <a href="#runtime">runtime and renderer</a>, with MetalFX upscaling, sharpening and the Metal HUD. They're shared with Bedrock Edition: changing one here changes it there too.</p>
+</section>
+<section id="general-settings"><h2>General settings</h2>
+<p><strong>General settings</strong> in the sidebar holds what belongs to the launcher, for every game and profile.</p>
+<h3 id="app-storage">App &amp; storage</h3>
+<ul><li>
+<strong>One sign-in for Store + Xbox.</strong> On, one Microsoft account is used both for Store licensing (owning and downloading Minecraft) and for Xbox online play. Off, you sign in to each separately and set Store licensing per profile. Applies to your next sign-in.
+</li><li>
+<strong>Classic launcher.</strong> Blockintosh's earlier look: icon rails, rounded panels, light or dark appearance and your desktop wallpaper behind the window. Off, the launcher uses the Minecraft Launcher layout with themes and Liquid Glass.
+</li><li>
+<strong>Sign-in &amp; runtime setup</strong> opens first-run setup again.
+</li><li>
+<strong>Storage &amp; caches.</strong> Shows how much space Minecraft's shader caches, unfinished downloads, the news and version list, old launch logs and treatment cache backups take, each with a <strong>Clear</strong> button. Worlds, settings, sign-ins and installed builds are never cleared here. Close Minecraft first.
+</li><li>
+<strong>Restore from before an update.</strong> When a different Blockintosh build first opens your data, it saves your launcher state (account selection, profiles, settings and Wine prefix registries). Restore puts one back, after saving the current state so you can undo it. Worlds and games are never touched. The five newest are kept.
+</li><li>
+<strong>Reset launcher → Reset settings &amp; sign-out.</strong> Restores every launcher setting to its default, erases saved Xbox accounts and the Microsoft Store sign-in, and clears the prepared Wine runtime so first-run setup starts again. Worlds, add-ons and world backups are kept. Close Minecraft first.
+</li></ul>
+<h3 id="background-battery">Background &amp; battery</h3>
+<h4 id="lower-fps-in-background-and-background-limit">Lower FPS in background and Background limit</h4>
+<p>While a game isn't the app you're using (you switched apps, hid it or changed Spaces), Blockintosh draws it at the background limit, 15 to 60 frames per second, to save battery and keep your Mac cooler. Full speed returns as soon as you switch back. A lower frame limit still wins.</p>
+<ul><li>
+<strong>Defaults:</strong> on, 30 FPS.
+</li><li>
+<strong>Applies</strong> to every profile, from the next launch, in every game but Java Edition, which has limits of its own in its video settings.
+</li><li>
+Turn it off if you watch a game in the background and want it smooth.
+</li></ul>
+<h4 id="battery-saver-lower-fps-when-hot-and-start-in-full-screen">Battery saver, Lower FPS when hot and Start in full screen</h4>
+<ul><li>
+<strong>Battery saver</strong> caps games at 30 or 60 FPS on battery, or always. Off by default.
+</li><li>
+<strong>Lower FPS when hot</strong> drops games to 30 to 45 FPS while your Mac is hot or in Low Power Mode, then restores them. On by default.
+</li><li>
+<strong>Start in full screen</strong> opens Minecraft in macOS full screen. On by default; not on Blockintosh Intel.
+</li></ul>
+<h3 id="launcher-background">Launcher background</h3>
+<p><strong>Desktop wallpaper</strong> shows your current wallpaper, including live wallpaper apps, behind the launcher's blur. It needs Screen Recording access; only the wallpaper is captured and snapshots stay in memory. In the Minecraft Launcher look it shows in Liquid Glass mode and on setup screens.</p>
+<p>After a Blockintosh update, macOS treats the new version as a different app for Screen Recording: if the wallpaper is gone, use <strong>Fix Screen Recording permission</strong>, turn Blockintosh on in System Settings and reopen it.</p>
+<h3 id="discord">Discord</h3>
+<p>Applies right away, to every profile. Discord's desktop app must be open with activity sharing turned on.</p>
+<ul><li>
+<strong>Share activity</strong> (default on): shows what you're playing on your Discord profile. Off clears all Blockintosh activity.
+</li><li>
+<strong>Show launcher</strong> (default on): also shows the launcher page you're on before and after playing. Off shares only your games.
+</li><li>
+<strong>Share game activity</strong> (default on): adds Singleplayer, LAN, or the server or Realm you're on, when Blockintosh can tell. Off shows just Minecraft and a timer.
+<p>No account names, file paths or world names are sent. Server names the game advertises can appear with <strong>Share game activity</strong> on.</p>
+</li></ul>
+<h3 id="theme-menu">Theme menu</h3>
+<p>The palette button beside the notifications bell (in the Minecraft Launcher look) picks an accent colour and turns <strong>Liquid Glass</strong> on or off.</p>
+</section>
+<section id="settings-on-other-pages"><h2>Settings on other pages</h2>
+<h3 id="profile-profile-account">Profile → Profile account</h3>
+<p><strong>Xbox account</strong> is the account this profile plays with. <strong>Use global selection</strong> follows the account chosen in Accounts; <strong>Offline</strong> plays without Xbox sign-in, so online features are off; or pick a saved account.</p>
+<h3 id="accounts-show-me-online">Accounts → Show me online</h3>
+<p>Shares your Minecraft presence with Xbox friends, from the next launch. For this profile; on by default. Offline play keeps presence off.</p>
+<h3 id="add-ons-enhancements">Add-ons → Enhancements</h3>
+<ul><li>
+<strong>DLL injection</strong> loads your own 64-bit Windows DLLs into Minecraft once it's running, in list order. Only add DLLs you trust; some servers don't allow client changes. For this profile and build; off by default.
+<ul><li>
+<strong>Load after start:</strong> how long to wait after Minecraft starts before loading the DLLs: immediately, or 5 to 60 seconds (10 by default). If a client crashes Minecraft as it starts, try a longer wait.
+</li><li>
+<strong>DirectX 11:</strong> starts Minecraft with DirectX 11 while DLLs load, for a client whose menu doesn't show on DirectX 12. Ray tracing, DLSS, MetalFX and shader packs stay off while it's on. GPTK 4 and GPTK 3 only: other renderers start Minecraft on DirectX 12 and the launch log says so.
+</li><li>
+Click a DLL's circle to skip it without removing it.
+</li></ul>
+</li><li>
+<strong>Vanilla RTX tuner:</strong> sliders that multiply an RTX pack's own values (1× leaves them as they are, 0× to 4×). <strong>Fog distance</strong> higher pushes fog further away; <strong>Emissivity</strong> higher makes glowing blocks brighter; <strong>Roughness</strong> higher looks more matte, lower shinier. <strong>Apply to pack</strong> keeps a backup; removing the tuner restores the pack.
+</li><li>
+<strong>BetterRTX</strong> presets show with ray tracing on (Settings → Runtime).
+</li></ul>
+<h3 id="install-a-build-download-options">Install a build → Download options</h3>
+<ul><li>
+<strong>Connections</strong> (default 8): how many files download at once. Fewer can help on an unstable connection.
+</li><li>
+<strong>Store product:</strong> the Minecraft product you own. The Java &amp; Bedrock bundle installs its Bedrock part; a valid Microsoft licence is required.
+</li></ul>
+</section>
+<section id="when-an-experimental-feature-doesnt-work"><h2>When an experimental feature doesn't work</h2>
+<p>Ray tracing and DLSS depend on your Mac, macOS, the renderer, the Minecraft build and the pack, so a switch being on doesn't guarantee they'll appear. In order:</p>
+<ol><li>
+<strong>Check what's actually selected.</strong> Settings → Runtime shows the runtime and <strong>Graphics</strong> line. Ray tracing and DLSS switches are per renderer family.
+</li><li>
+<strong>Close Minecraft completely</strong> (Stop, or Cmd+Opt+Q) and start it again. Settings are read at launch.
+</li><li>
+<strong>Use RTX content.</strong> Ray tracing needs an RTX resource pack or world, active, and ray tracing turned on in Minecraft's video settings. DLSS shows up with ray tracing.
+</li><li>
+<strong>Read the launch log</strong> (Launcher activity → OPEN LAUNCH LOGS). It names the renderer and prints whether ray tracing and DLSS were turned on.
+</li><li>
+<strong>Try another renderer.</strong> On Rosetta, GPTK 3 has rendered ray tracing longest. On FEX, try another renderer.
+</li><li>
+<strong>Ask for help</strong> with your Blockintosh version, Mac model, macOS version, runtime, renderer, Minecraft build and the launch log.
+</li></ol>
+</section></article></div></main>
+<footer class="wrap"><div class="footer-main"><div class="footer-brand"><a class="brand" href="index.html"><img class="pixel-logo" src="assets/blockintosh.svg" alt="" width="25" height="31">Blockintosh</a><p>Your worlds. Your friends.<br>Now on your Mac.</p><a class="footer-partner" href="https://voltra.gg/minecraft-hosting?ref=blockintosh" target="_blank" rel="sponsored noopener noreferrer"><span class="footer-partner-mark"><img src="assets/voltra-mark.svg?v=7b2ca387be" alt="" width="17" height="17" loading="lazy"></span><span><strong>Need a server?</strong> Voltra.gg, our hosting partner ↗</span></a></div><div><h3>Explore</h3><a href="features.html">Features</a><a href="forum.html">Forum</a><a href="changelog.html">Changelog</a><a href="docs.html">Documentation</a></div><div><h3>Help</h3><a href="docs.html#requirements">Requirements</a><a href="docs.html#troubleshooting">Troubleshooting</a><a href="settings.html">Settings guide</a><a href="faq.html">Frequently asked questions</a><a class="discord-link" href="https://discord.gg/GhkEQ6zz9R" target="_blank" rel="noopener noreferrer">Join our Discord ↗</a><a href="https://github.com/multision/BedrockOnMacOS" target="_blank" rel="noopener noreferrer">Source code (AGPL-3.0) ↗</a></div></div><div class="footer-bottom"><span>Blockintosh · An independent community project.</span><span>Not an official Minecraft product. Not associated with Mojang, Microsoft, or Apple.</span></div></footer>
+<dialog id="download-dialog" aria-labelledby="dialog-title"><button class="dialog-close icon-button" aria-label="Close download information">×</button><img src="assets/blockintosh-icon.png" alt="" width="56" height="56"><span class="card-label">BLOCKINTOSH BETA</span><h2 id="dialog-title">Let’s get you ready.</h2><p data-download-status role="status">Checking for a published download…</p><ul class="requirements"><li>Apple Silicon Mac with macOS 15.0+; Intel Macs have their own app, Blockintosh Intel</li><li>Before macOS 27, Minecraft runs on Rosetta, which must be installed</li><li>FEX and GPTK 4: macOS 27.0+; GPTK 3: macOS 15.4+; Mullion on Rosetta: macOS 15.0+</li><li>Your own copy of each Minecraft game you play</li><li>Beta distribution; signed and notarized by Apple from 0.7.0</li></ul><a class="button primary" data-release-download hidden>Download for macOS <svg aria-hidden="true"><use href="#download"/></svg></a><a class="dialog-source" data-release-intel hidden>On an Intel Mac? Download Blockintosh Intel <svg aria-hidden="true"><use href="#arrow"/></svg></a><a class="dialog-source" href="docs.html">Read installation & compatibility notes <svg aria-hidden="true"><use href="#arrow"/></svg></a></dialog>
+<script src="app.js?v=14" defer></script></body></html>

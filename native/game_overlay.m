@@ -11,6 +11,7 @@
 #import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <signal.h>
@@ -359,11 +360,48 @@ static void watch_for_the_game(void)
     dispatch_resume(overlay_poll);
 }
 
+/* The host started Wine in this process (BOM_GAME_HOST_PID is its pid) but this process no longer runs the host:
+ * Wine exec'd it into another loader (as Blockintosh Wine 9.0's Rosetta AVX re-exec did through its bare
+ * lib/wine/x86_64-unix/wine). macOS then shows the game under that loader's name, with no Game Mode, overlay or quit
+ * shortcuts, and nothing else fails, so say so in the launch log and its events (scripts/launcher_diagnostics.py). */
+static void report_host_departure(void)
+{
+    const char *host = getenv("BOM_GAME_HOST_EXEC"), *host_pid = getenv("BOM_GAME_HOST_PID");
+    char pid[32];
+    snprintf(pid, sizeof(pid), "%d", getpid());
+    if (!host || !*host || !host_pid || strcmp(host_pid, pid) || is_game_process()) return;
+    char executable[PATH_MAX], resolved[PATH_MAX];
+    uint32_t size = sizeof(executable);
+    const char *current = _NSGetExecutablePath(executable, &size) ? "<unknown>"
+                          : (realpath(executable, resolved) ? resolved : executable);
+    fprintf(stderr, "BOM_GAME_HOST_LEFT pid=%d executable=%s host=%s\n"
+            "Blockintosh: Wine replaced the game host with %s; macOS shows the game under that name, without the host "
+            "app, Game Mode, the overlay or the quit shortcuts. Please report this with the launch log.\n",
+            getpid(), current, host, current);
+    const char *events = getenv("BOM_LAUNCH_EVENTS");
+    if (!events || !*events) return;
+    NSMutableDictionary *event = [@{@"type": @"game-host-left", @"pid": @(getpid()),
+                                    @"executable": @(current), @"host": @(host)} mutableCopy];
+    NSISO8601DateFormatter *time = [NSISO8601DateFormatter new];
+    time.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
+    event[@"time"] = [time stringFromDate:[NSDate date]];
+    const char *attempt = getenv("BOM_LAUNCH_ATTEMPT");
+    if (attempt && *attempt) event[@"attempt"] = @(attempt);
+    NSData *json = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
+    int descriptor = json ? open(events, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (descriptor < 0) return;
+    NSMutableData *line = [json mutableCopy];
+    [line appendBytes:"\n" length:1];
+    (void)!write(descriptor, line.bytes, line.length);
+    close(descriptor);
+}
+
 @interface BOMGameOverlay : NSObject
 @end
 @implementation BOMGameOverlay
 + (void)load
 {
+    report_host_departure();
     if (!getenv("BOM_GAME_DIR") || !is_game_process()) return;
     BOOL wants_overlay = getenv("BOM_OVERLAY") && !strcmp(getenv("BOM_OVERLAY"), "1");
     fprintf(stderr, "Blockintosh: launch overlay %s\n", wants_overlay ? "waiting for the game's window" : "off for this launch");

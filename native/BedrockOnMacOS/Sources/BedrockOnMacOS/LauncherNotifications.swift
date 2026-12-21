@@ -160,17 +160,26 @@ final class NotificationInbox: ObservableObject {
 struct AccountNotificationButton: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject var inbox: NotificationInbox
+    @ObservedObject private var updater = LauncherUpdater.shared
     let manageAccounts: () -> Void
     @State private var showingInbox = false
+    /// The version whose update the player has already seen in the panel: the bell rings until then.
+    @State private var seenUpdate: String?
+
+    /// An update counts as one more unread notification.
+    private var badgeCount: Int { inbox.unreadCount + (updater.availableVersion == nil ? 0 : 1) }
 
     var body: some View {
-        Button { showingInbox.toggle() } label: {
-            PlayerPortrait(name: model.effectiveAccountName, imagePath: model.playerImagePath,
-                           skin: model.showingSkin, size: 44)
+        Button {
+            showingInbox.toggle()
+            if showingInbox { seenUpdate = updater.availableVersion }
+        } label: {
+            // A bell, not the player's picture: the account is already shown at the top of the sidebar.
+            NotificationBell(size: 44, ringing: updater.availableVersion != nil && updater.availableVersion != seenUpdate)
                 .overlay(alignment: .bottomTrailing) {
                     TimelineView(.periodic(from: .now, by: 30)) { _ in
-                        if inbox.unreadCount > 0 {
-                            Text(inbox.unreadCount > 99 ? "99+" : String(inbox.unreadCount))
+                        if badgeCount > 0 {
+                            Text(badgeCount > 99 ? "99+" : String(badgeCount))
                                 .font(.system(size: 8, weight: .heavy)).monospacedDigit()
                                 .foregroundStyle(LauncherTheme.onAccent).padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                                 .background(LauncherTheme.mint, in: RoundedRectangle(cornerRadius: LauncherLook.radius(LauncherLook.capsule, 3)))
@@ -180,22 +189,73 @@ struct AccountNotificationButton: View {
                     }.allowsHitTesting(false)
                 }
         }.buttonStyle(RailButtonStyle())
-            .help("Account & notifications · " + model.effectiveAccountName)
-            .accessibilityLabel("Account & notifications, \(inbox.unreadCount) unread")
+            .help(updater.availableVersion.map { "Blockintosh " + $0 + " is available" } ?? "Notifications · " + model.effectiveAccountName)
+            .accessibilityLabel("Notifications, \(inbox.unreadCount) unread" + (updater.availableVersion == nil ? "" : ", update available"))
             .popover(isPresented: $showingInbox, arrowEdge: .leading) {
-                NotificationPopover(inbox: inbox, accountName: model.effectiveAccountName) {
+                NotificationPopover(inbox: inbox, accountName: model.effectiveAccountName, manageAccounts: {
                     showingInbox = false
                     manageAccounts()
-                }.environmentObject(model)
+                }, update: {
+                    showingInbox = false
+                    updater.check()
+                }).environmentObject(model)
             }
+    }
+}
+
+/// The notifications button's face: the new look's 8-bit bell, or an SF Symbol bell in the classic look.
+private struct NotificationBell: View {
+    let size: CGFloat
+    /// An update is out and the player hasn't opened the panel yet: the bell swings as if rung.
+    var ringing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// False while another app is in front: the bell stops swinging, and stops redrawing at 30 FPS during a game
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        ZStack {
+            Circle().fill(LauncherTheme.frame)
+            if ringing && !reduceMotion {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !appearsActive)) { timeline in
+                    bell.rotationEffect(.degrees(Self.swing(at: timeline.date.timeIntervalSinceReferenceDate)), anchor: .top)
+                }
+            } else {
+                bell
+            }
+        }
+        .foregroundStyle(ringing ? LauncherTheme.mint : Color.white.opacity(0.9))
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var bell: some View {
+        if !LauncherLook.classic, let bell = LauncherImages.asset(.notificationBell) {
+            // 2 points per pixel keeps the 9×9 bell sharp
+            Image(nsImage: bell).renderingMode(.template).interpolation(.none).resizable()
+                .frame(width: 18, height: 18)
+        } else {
+            Image(systemName: "bell.fill").font(.system(size: size * 0.36, weight: .semibold))
+        }
+    }
+
+    /// The bell's angle, in degrees: every three seconds it is struck and swings from its top, five times a
+    /// second, dying away over a second and a quarter; then it hangs still.
+    static func swing(at time: TimeInterval) -> Double {
+        let phase = time.truncatingRemainder(dividingBy: 3)
+        guard phase < 1.25 else { return 0 }
+        let fade = 1 - phase / 1.25
+        return 22 * fade * fade * sin(phase * 2 * .pi * 5)
     }
 }
 
 private struct NotificationPopover: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject var inbox: NotificationInbox
+    @ObservedObject private var updater = LauncherUpdater.shared
     let accountName: String
     let manageAccounts: () -> Void
+    /// Closes the panel and starts the update, whose notes and progress the launcher shows in its update sheet.
+    let update: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -210,8 +270,12 @@ private struct NotificationPopover: View {
                         .buttonStyle(.plain).foregroundStyle(LauncherTheme.mint)
                 }
             }
+            if let version = updater.availableVersion { updateRow(version) }
             TimelineView(.periodic(from: .now, by: 30)) { _ in
-                if inbox.items.isEmpty {
+                if inbox.items.isEmpty && updater.availableVersion != nil {
+                    // the update is the notification: no "nothing yet" beneath it
+                    EmptyView()
+                } else if inbox.items.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "bell").font(.system(size: 25, weight: .light)).foregroundStyle(LauncherTheme.mint)
                         Text(inbox.state == "offline" ? "Sign in to stay connected" : "No notifications yet")
@@ -241,6 +305,25 @@ private struct NotificationPopover: View {
             }
         }.padding(20).frame(width: 360)
             .background(LauncherTheme.frame).tint(LauncherTheme.mint)
+    }
+
+    /// A new Blockintosh is out: what it is, and the button that updates to it.
+    private func updateRow(_ version: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 15)).foregroundStyle(LauncherTheme.mint)
+                .frame(width: 28, height: 28).background(LauncherTheme.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: LauncherLook.radius(8, 4)))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Blockintosh " + version + " is available").font(.system(size: 11, weight: .bold)).foregroundStyle(LauncherTheme.text)
+                Text("You have " + LauncherRelease.label + ". Updating restarts Blockintosh.")
+                    .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Button("Update", action: update).buttonStyle(MintButtonStyle())
+                .disabled(!updater.canCheck || model.busy)
+                .help(model.busy ? "Wait for the current task to finish" : "See what's new and install it")
+        }.padding(12).background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: LauncherLook.radius(13, 4)))
+            .overlay(RoundedRectangle(cornerRadius: LauncherLook.radius(13, 4)).strokeBorder(LauncherTheme.mint.opacity(0.45)))
+            .accessibilityElement(children: .contain)
     }
 
     private func notificationRow(_ item: LauncherNotification) -> some View {

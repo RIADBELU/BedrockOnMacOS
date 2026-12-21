@@ -1,0 +1,4 @@
+LIBRARY Windows.Web.Http.dll
+EXPORTS
+    DllGetActivationFactory
+    DllCanUnloadNow

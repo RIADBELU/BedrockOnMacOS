@@ -79,15 +79,54 @@ def ensure_access(path, prefix, *, recursive=False):
     return repaired
 
 
+SID_CACHE = '.blockintosh-user-sid.json'
+SID = re.compile(r'S-1-5-21-\d+-\d+-\d+-\d+', re.I)
+
+
+def runner_identity(wine):
+    """What decides the runner's token SID: its wine and wineserver binaries, exactly."""
+    identity = []
+    for binary in (Path(wine).resolve(), Path(wine).resolve().parent / 'wineserver'):
+        info = binary.stat()
+        identity.append([str(binary), info.st_size, info.st_mtime_ns, info.st_ino])
+    return identity
+
+
 def profile_sid(wine, env):
     # The ProfileList binding overrides USERPROFILE during Wine startup. Ask
     # the selected runner for its token SID; never change other users' entries.
+    # Asking boots Wine (whoami.exe, about a second), so the answer is kept in
+    # the prefix for this exact runner; another runner, or a changed one, asks again.
+    cache = Path(env['WINEPREFIX']) / SID_CACHE if env.get('WINEPREFIX') else None
+    try:
+        identity = runner_identity(wine)
+    except OSError:
+        identity, cache = None, None
+    if cache is not None:
+        try:
+            record = json.loads(cache.read_text())
+            if record.get('runner') == identity and SID.fullmatch(str(record.get('sid'))):
+                return record['sid']
+        except (OSError, ValueError, AttributeError):
+            pass
+    sid = ask_profile_sid(wine, env)
+    if cache is not None:
+        try:
+            temporary = cache.with_name(cache.name + '.tmp')
+            temporary.write_text(json.dumps({'runner': identity, 'sid': sid}) + '\n')
+            temporary.replace(cache)
+        except OSError:
+            pass  # asked again next launch
+    return sid
+
+
+def ask_profile_sid(wine, env):
     with tempfile.TemporaryFile(mode='w+t') as output:
         launcher_setup.run([str(wine), 'whoami.exe', '/user', '/fo', 'csv', '/nh'],
                            env=env, stdout=output, timeout=30,
                            stage='Wine user identification (whoami.exe)')
         output.seek(0)
-        matches = set(re.findall(r'S-1-5-21-\d+-\d+-\d+-\d+', output.read(), re.I))
+        matches = set(SID.findall(output.read()))
     if len(matches) != 1:
         raise RuntimeError('Could not identify the selected Wine profile’s user SID.')
     return matches.pop()

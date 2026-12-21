@@ -215,6 +215,122 @@ the game-host routing variables. It waits up to 240 seconds for
 on a remote thread. Activity shows one line per DLL (loaded, or why not); the
 helper is stopped when the game exits. A failed injection never stops the game.
 
+### Get Latite, Get Flarial
+
+`scripts/launcher_dll_clients.py` downloads two client DLLs from their own
+release pages and adds them through the same path as Add DLL…, recording where
+each came from (`source` in `settings.json`). Blockintosh hosts no copies.
+
+- Latite: the latest release of github.com/LatiteClient/Latite (`Latite.dll`),
+  checked against the SHA-256 digest GitHub publishes for the asset.
+- Flarial Release: `cdn.flarial.xyz/dll/latest.dll`, checked against
+  `dll_hashes.json`'s `Release` hash, as Flarial's own launcher does.
+
+Only those URLs, and the GitHub asset storage a release download redirects to,
+are fetched; any other host or redirect is refused. A download whose hash
+doesn't match is not installed. The page checks for updates at most once an
+hour (`dll-clients.json` in the launcher's data folder) and offers Update when
+the published hash differs from the installed DLL's.
+
+Each client says which Minecraft builds it supports: Flarial in
+`cdn.flarial.xyz/launcher/Versions.json` (`1.26.70` covers 1.26.70–1.26.79, as
+its launcher reads it), Latite through the `LatiteGetSupportedMinecraftVersion`
+export, read from the DLL without running it when its code has the shape
+Latite's releases have (`1.26.4x`). A build outside the list gets a warning;
+installing is never blocked. Flarial's beta and v3 need a signed-in Flarial
+account, whose token its launcher hands to the DLL, so they are not offered.
+Blueberry, Vesper and Onix are left out: no official public download for them
+was found.
+
+### Client DLLs and DirectX 11
+
+Client DLLs (Vesper, Latite and the like) draw their menus by hooking the
+game's renderer. They link to both `d3d11.dll` and `d3d12.dll`, and to find the
+swap chain's Present they make a swap chain on a hidden window of their own and
+destroy it. The DirectX 11 setting starts Minecraft with DirectX 11 while DLLs
+load (`launch-experiment.py --disable-d3d12`; DLSS, MetalFX and ray tracing,
+DirectX 12's, stay off for that launch). Disabling `d3d12.dll` would also do
+that, but a client DLL that links to it would then fail to load at all. In its
+place the launch stages `artifacts/dll-injector/directx11_d3d12.dll`
+(`native/directx11_compat`) beside the game as `d3d12.dll` (`d3d12=n`): it loads,
+has every export, and fails `D3D12CreateDevice` as Windows does on a GPU without
+DirectX 12, so Minecraft draws with DirectX 11. Rosetta's GPTK 4 and GPTK 3
+have it (`launcher_graphics.directx11`). Mullion's Wine loads Mullion's own
+`d3d12.dll` whatever the overrides say, and FEX's renderers have no DirectX 11
+lane, so a launch on those keeps DirectX 12 and says so in Activity.
+
+Under either renderer the client's hidden window used to hang the game (#37):
+Blockintosh Wine 7.0's `macdrv_DestroyWindow` releases the window's D3DMetal
+client surfaces while it holds the driver's window-data lock, and releasing a
+surface takes win32u's surfaces lock, which the game's main thread holds while
+it presents and waits for the window-data lock. The client's thread and the
+game's then wait on each other: a black window under DirectX 12, a loading
+screen that never moves under DirectX 11. The fix releases them after the lock
+(`patches/blockintosh-wine/0001-winemac-release-d3dmetal-surfaces-unlocked.patch`,
+for blockintosh-wine's `wine-x86_64.patch`); the arm64 (FEX) Wine has no such
+code.
+
+A client draws with DirectX 11, and on a DirectX 12 game it asks
+`D3D11On12CreateDevice` for a DirectX 11 device that draws into the game's back
+buffers. D3DMetal's `d3d11.dll` has that export but it only returns
+`DXGI_ERROR_UNSUPPORTED`: the game runs, the client's hooks go in, and nothing
+of the client is drawn. On a GPTK DirectX 12 launch the injector therefore
+loads `artifacts/dll-injector/d3d11on12.dll` (`native/d3d11on12_compat`) ahead
+of the player's DLLs. It points the loaded export at its own function, which
+hands back D3DMetal's DirectX 11 device and, for each wrapped back buffer, a
+DirectX 11 texture of the same size. What the client drew is read back each
+frame, uploaded to a DirectX 12 texture and drawn over the real back buffer
+with the game's command queue. With LeviLamina in the game that draw waits for
+the last Present hook LeviLamina calls, because a mod can write the frame's
+final picture at Present (arke's shader packs do) and would cover it. A client
+can't read the game's picture from the wrapped buffer, so a blur of the world
+behind a menu sees transparent black. The DirectX 11 setting stays for a
+client that doesn't show this way.
+
+A client that draws with Direct2D (Latite) reaches Wine's `d2d1`, which needs
+two more things of that DirectX 11 device, and the same DLL supplies them.
+Direct2D keeps its pipeline state in a device context state and swaps it in
+around every draw; D3DMetal has neither `CreateDeviceContextState` nor
+`SwapDeviceContextState`. Each Direct2D draw sets everything it uses, so the
+states here hold nothing and a swap changes nothing on the context. Direct2D
+also takes its target as an `IDXGISurface`, which D3DMetal's textures don't
+answer for; a wrapped back buffer does. On a DirectX 11 launch there is no
+such DLL in the game, so a Direct2D client needs DirectX 12: leave the
+DirectX 11 setting off for it.
+
+Two things outside the renderer also stopped Latite, and both are fixed for
+any client:
+
+- **GameInput.** Latite carries SDL, whose joystick driver loads
+  `GameInput.dll` by name. Blockintosh installed the licensed
+  `GameInputRedist.dll` in System32 under both names, as two files, so that
+  was a second GameInput in the process beside the game's, and it crashed
+  Minecraft at startup (an access violation in the second copy, then its
+  fail-fast). System32's `GameInput.dll` is now
+  `artifacts/dll-injector/gameinput_forward.dll` (`native/gameinput_forward`):
+  every export forwards to `GameInputRedist.dll`, one module under two names,
+  as on Windows.
+- **Windows.Web.Http.** Latite fetches its plugin list and its script engine
+  with WinRT's `HttpClient`. It catches a request that fails, but it makes the
+  client, the request and the method outside its `try`, and Blockintosh Wine
+  has no `Windows.Web.Http`: the constructor threw on the render thread on the
+  first frame Latite drew. The injector now loads
+  `artifacts/dll-injector/Windows.Web.Http.dll` (`native/winrt_http_compat`)
+  ahead of the player's DLLs on every launch. It is those three classes with
+  nothing behind them: they can be made and every request answers
+  `E_NOTIMPL`. Nothing is sent, so Latite's plugin market is empty and its
+  scripting stays off (it would download ChakraCore). It needs no
+  registration: C++/WinRT, when a class isn't registered, loads
+  `Windows.Web.Http.dll` by name, and the name resolves to the loaded file.
+
+Measured with Vesper 1.26.6x on Minecraft 1.26.6005 on GPTK 4 with the Wine
+fix: under DirectX 12 its menu and HUD draw with arke's BSL shader pack on,
+and under DirectX 11 it reaches the menu, draws its own, and loads a world.
+Latite 2.9.1 is made for Minecraft 1.26.4x: on 1.26.60 it says
+so and then crashes the game in its own startup thread, whatever the renderer.
+On Minecraft 1.26.45 on GPTK 4 under DirectX 12 it starts, its menu opens in a
+world and its HUD modules (FPS, CPS, Keystrokes) draw.
+
 The approach follows Injectosh (https://github.com/NaySurGithub/Injectosh), a
 standalone injector app for Blockintosh. The helper here is a separate
 implementation of the same standard technique; no Injectosh code is bundled.

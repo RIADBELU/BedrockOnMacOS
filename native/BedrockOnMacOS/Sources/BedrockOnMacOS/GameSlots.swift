@@ -5,23 +5,27 @@ import SwiftUI
  * which run from the player's own installation once it is located or downloaded (scripts/launcher_dungeons.py). */
 
 enum LauncherGame: String, CaseIterable, Identifiable {
-    case bedrock, dungeons, dungeons2, legends
+    // the sidebar's order (and the classic look's rail): Java Edition first as in the Minecraft Launcher, the newer
+    // Dungeons game above the first
+    case java, bedrock, dungeons2, dungeons, legends
     var id: String { rawValue }
     /// The sidebar's two lines, as the Minecraft Launcher names its games.
-    var overline: String { self == .bedrock ? "MINECRAFT:" : "MINECRAFT" }
+    var overline: String { self == .bedrock || self == .java ? "MINECRAFT:" : "MINECRAFT" }
     var name: String {
         switch self {
         case .bedrock: "BEDROCK EDITION"
+        case .java: "JAVA EDITION"
         case .dungeons: "DUNGEONS"
         case .dungeons2: "DUNGEONS II"
         case .legends: "LEGENDS"
         }
     }
     /// The header's line above the tabs.
-    var title: String { self == .bedrock ? "MINECRAFT: BEDROCK EDITION" : "MINECRAFT " + name }
+    var title: String { self == .bedrock || self == .java ? "MINECRAFT: " + name : "MINECRAFT " + name }
     var accessibilityName: String {
         switch self {
         case .bedrock: "Minecraft: Bedrock Edition"
+        case .java: "Minecraft: Java Edition"
         case .dungeons: "Minecraft Dungeons"
         case .dungeons2: "Minecraft Dungeons II"
         case .legends: "Minecraft Legends"
@@ -30,6 +34,7 @@ enum LauncherGame: String, CaseIterable, Identifiable {
     var icon: LauncherAsset {
         switch self {
         case .bedrock: .bedrockSidebarBlock
+        case .java: .minecraftBlock
         case .dungeons: .dungeonsBlock
         case .dungeons2: .dungeons2Block
         case .legends: .legendsBlock
@@ -39,23 +44,29 @@ enum LauncherGame: String, CaseIterable, Identifiable {
     var keyArt: LauncherAsset? {
         switch self {
         case .bedrock: nil
+        case .java: .javaKeyArt
         case .dungeons: .dungeonsKeyArt
         case .dungeons2: .dungeons2KeyArt
         case .legends: .legendsKeyArt
         }
     }
-    /// Bedrock has the launcher's own tabs; Dungeons and Dungeons II show Play and Mods (DungeonsModsPage), Legends its
-    /// Play tab alone.
+    /// Bedrock has the launcher's own tabs; Dungeons and Dungeons II show Play, Mods (DungeonsModsPage) and Manage
+    /// installation (GameInstallation.swift), Legends Play and Manage installation. Every game ends with its Settings.
     var isPlayable: Bool { self == .bedrock }
-    var tabs: [LauncherPage] { isPlayable ? LauncherPage.gameTabs : hasMods ? [.play, .mods] : [.play] }
+    /// Java Edition: Play, Installations, Mods, Resource Packs and Shader Packs (JavaEdition.swift, JavaContentPage.swift).
+    var tabs: [LauncherPage] { isPlayable ? LauncherPage.gameTabs : self == .java ? [.play, .builds, .mods, .resourcePacks, .shaders, .gameSettings] : hasMods ? [.play, .mods, .builds, .gameSettings] : [.play, .builds, .gameSettings] }
     var hasMods: Bool { self == .dungeons || self == .dungeons2 }
-    /// The header's name for a tab: a Dungeons game's add-ons are its Mods.
-    func tabTitle(_ tab: LauncherPage) -> String { tab == .mods && self != .bedrock ? "Mods" : tab.tabTitle }
+    /// Dungeons, Dungeons II and Legends: one installation each, managed on its own tab (the Builds page's slot)
+    var managesInstallation: Bool { self == .dungeons || self == .dungeons2 || self == .legends }
+    /// The header's name for a tab: a Dungeons game's add-ons, and Java Edition's, are its Mods.
+    func tabTitle(_ tab: LauncherPage) -> String {
+        tab == .mods && (hasMods || self == .java) ? "Mods" : tab == .builds && managesInstallation ? "Manage installation" : tab.tabTitle
+    }
     /// Where a Dungeons game's mods come from.
     var modProvider: String { self == .dungeons2 ? "NEXUS MODS" : "CURSEFORGE" }
 }
 
-/// The game selected in the sidebar, for pages shared by all games (Settings).
+/// The game selected in the sidebar, for pages shared by all games (GameSettingsPage).
 private struct LauncherGameKey: EnvironmentKey { static let defaultValue: LauncherGame = .bedrock }
 extension EnvironmentValues {
     var launcherGame: LauncherGame {
@@ -73,6 +84,8 @@ struct DungeonsInstall: Decodable, Equatable {
     var steam: Bool? = nil
     var steamClient: String? = nil
     var steamAppId: String? = nil
+    /// installed with Blockintosh's own Steam: it runs in that Steam's prefix
+    var ownSteam: Bool? = nil
     var missing: Bool? = nil
     var problem: String? = nil
     /// A Microsoft Store download: "gamepass" or "store", as it was installed
@@ -102,7 +115,12 @@ struct DungeonsAccess: Decodable {
 extension LauncherModel {
     func refreshDungeons() async {
         guard let found = try? await request(["dungeons-status"], as: [String: DungeonsInstall?].self) else { return }
-        dungeonsInstalls = found.compactMapValues { $0 }
+        let installs = found.compactMapValues { $0 }
+        // a game Blockintosh's Steam finished installing is taken up by dungeons-status: say so once
+        for (game, install) in installs where install.ownSteam == true && dungeonsLoaded && dungeonsInstalls[game]?.path != install.path {
+            log += "\nFound " + install.name + " in Blockintosh’s Steam: " + install.path + "\n"
+        }
+        dungeonsInstalls = installs
         dungeonsLoaded = true
     }
 
@@ -289,7 +307,8 @@ extension LauncherModel {
     func playDungeons(_ game: LauncherGame) {
         guard canOperate, let install = dungeonsInstalls[game.rawValue], install.usable else { return }
         if install.needsSteam {
-            Task { if await locateSteam(for: game) { playDungeons(game) } }
+            // no Steam for this Steam edition: its Manage installation tab sets one up or locates one
+            error = game.accessibilityName + " is the Steam edition, and Blockintosh hasn’t found Steam for it. Open Manage installation to set up Steam or locate yours."
             return
         }
         var arguments = ["dungeons-play", "--game", game.rawValue, "--engine", engine, "--graphics-backend", graphicsBackend]
@@ -302,6 +321,7 @@ extension LauncherModel {
 struct GameSlotPage: View {
     @EnvironmentObject private var model: LauncherModel
     let game: LauncherGame
+    let navigate: (LauncherPage) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -314,6 +334,8 @@ struct GameSlotPage: View {
                         LauncherTheme.header
                     }
                 }
+                // scaledToFill art reaches past its clipped frame for clicks, over the header's tabs: it is decorative
+                .allowsHitTesting(false)
                 LinearGradient(colors: [.clear, .clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
             }
             .accessibilityElement(children: .ignore)
@@ -322,6 +344,7 @@ struct GameSlotPage: View {
             playBar
         }
         .task { await model.refreshDungeons() }
+        .task(id: game.rawValue) { await model.watchSteamGame(game) }
     }
 
     private var install: DungeonsInstall? { model.dungeonsInstalls[game.rawValue] }
@@ -379,18 +402,9 @@ struct GameSlotPage: View {
                         Text("Download it from the Microsoft Store or with Xbox Game Pass, or locate your Steam or Xbox PC installation.")
                     }
                 }.font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
-                if let install {
-                    HStack(spacing: 12) {
-                        Button("Change folder") { model.locateDungeons(game) }
-                        if install.steam == true {
-                            Button(install.steamClient == nil ? "Locate Steam" : "Change Steam folder") {
-                                Task { await model.locateSteam(for: game) }
-                            }.help(install.steamClient.map { "Steam: " + $0 } ?? "Steam for Windows wasn’t found beside this installation")
-                        }
-                    }
+                // its folder, Steam and uninstalling are on the Manage installation tab
+                Button(install?.needsSteam == true ? "Set up Steam" : "Manage installation") { navigate(.builds) }
                     .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(LauncherTheme.mint)
-                    .disabled(!model.canOperate)
-                }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !model.dungeonsLoaded {
                 ProgressView().controlSize(.small).frame(width: 236, height: 52)
@@ -399,13 +413,24 @@ struct GameSlotPage: View {
                     .frame(width: 236, height: 52).background(LauncherTheme.header, in: RoundedRectangle(cornerRadius: 3))
             } else if let install, install.usable {
                 HStack(spacing: 10) {
-                    Button { model.playDungeons(game) } label: {
-                        HStack(spacing: 10) {
-                            if model.busy { LauncherProgressRing(symbol: "play.fill", tint: .white, size: 20) }
-                            Text(model.busy ? "WORKING" : "PLAY")
-                        }.frame(width: 236, height: 52)
-                    }.buttonStyle(PlayButtonStyle()).disabled(!model.canOperate)
-                        .help("Launch " + game.accessibilityName + " from your installation")
+                    if model.dungeonsRunning.contains(game.rawValue) {
+                        // The game is open: Play becomes Stop (its Cmd+Opt+Q), red whatever the theme
+                        Button { model.stopDungeons(game) } label: {
+                            Text("STOP").frame(width: 236, height: 52)
+                        }.buttonStyle(PlayButtonStyle(stop: true))
+                            .help("Stop " + game.accessibilityName + " now (Cmd+Opt+Q)")
+                    } else if model.canCancelLaunch(game.rawValue) || model.cancellingLaunch(game.rawValue) {
+                        LaunchCancelButton(cancelling: model.cancellingLaunch(game.rawValue), status: model.status, large: true,
+                                           action: model.cancelLaunch)
+                    } else {
+                        Button { model.playDungeons(game) } label: {
+                            HStack(spacing: 10) {
+                                if model.busy { LauncherProgressRing(symbol: "play.fill", tint: .white, size: 20) }
+                                Text(model.closingGame(game.rawValue) ? "CLOSING…" : model.busy ? "WORKING" : "PLAY")
+                            }.frame(width: 236, height: 52)
+                        }.buttonStyle(PlayButtonStyle()).disabled(!model.canOperate)
+                            .help("Launch " + game.accessibilityName + " from your installation")
+                    }
                     deleteButton
                 }
             } else {
@@ -481,12 +506,12 @@ struct GameStats: Decodable {
     var source: String? = nil
 }
 
+
 /// The classic look's Play page for Dungeons, Dungeons II and Legends, laid out as the classic dashboard: the game's
 /// hero (name, Play, uninstall and details), then Xbox friends, achievements and playtime, and the installation's
 /// folder at the bottom. The window's background is the game's key art unless the desktop wallpaper is shown.
 struct ClassicGamePage: View {
     @EnvironmentObject private var model: LauncherModel
-    @Environment(\.colorScheme) private var colorScheme
     let game: LauncherGame
     let navigate: (LauncherPage) -> Void
     @State private var stats: GameStats?
@@ -518,14 +543,8 @@ struct ClassicGamePage: View {
                 .frame(minHeight: geometry.size.height, alignment: .top)
             }.scrollIndicators(.hidden)
         }
-        // a soft band across the top, so the hero reads over any key art (Dungeons II carries its logo up there)
-        .background {
-            let wash = colorScheme == .dark ? Color.black : Color.white
-            LinearGradient(stops: [.init(color: wash.opacity(0.72), location: 0), .init(color: wash.opacity(0.55), location: 0.3),
-                                   .init(color: .clear, location: 0.55)], startPoint: .top, endPoint: .bottom)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
         .task { await model.refreshDungeons() }
+        .task(id: game.rawValue) { await model.watchSteamGame(game) }
         .task(id: game.rawValue + ":" + (model.effectiveAccountID ?? "offline") + ":" + (install?.path ?? "")) {
             stats = try? await model.request(["dungeons-stats", "--game", game.rawValue], as: GameStats.self)
             statsLoaded = true
@@ -564,13 +583,26 @@ struct ClassicGamePage: View {
         } else if model.dungeonsDownloadGame == game.rawValue, let progress = model.dungeonsDownload {
             BuildDownloadIndicator(progress: progress)
         } else if let install, install.usable {
-            Button { model.playDungeons(game) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.circle.fill").font(.system(size: 13))
-                    Text(model.busy ? "WORKING" : "PLAY")
-                }.padding(.vertical, 3)
-            }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate)
-                .help("Launch " + game.accessibilityName + " from your installation")
+            if model.dungeonsRunning.contains(game.rawValue) {
+                // The game is open: Play becomes Stop (its Cmd+Opt+Q), in red
+                Button { model.stopDungeons(game) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "stop.circle.fill").font(.system(size: 13))
+                        Text("STOP")
+                    }.padding(.vertical, 3)
+                }.buttonStyle(MintButtonStyle(stop: true))
+                    .help("Stop " + game.accessibilityName + " now (Cmd+Opt+Q)")
+            } else if model.canCancelLaunch(game.rawValue) || model.cancellingLaunch(game.rawValue) {
+                LaunchCancelButton(cancelling: model.cancellingLaunch(game.rawValue), status: model.status, action: model.cancelLaunch)
+            } else {
+                Button { model.playDungeons(game) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.circle.fill").font(.system(size: 13))
+                        Text(model.closingGame(game.rawValue) ? "CLOSING…" : model.busy ? "WORKING" : "PLAY")
+                    }.padding(.vertical, 3)
+                }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate)
+                    .help("Launch " + game.accessibilityName + " from your installation")
+            }
         } else {
             HStack(spacing: 10) {
                 Button { model.downloadDungeons(game) } label: {
@@ -703,7 +735,7 @@ struct ClassicGamePage: View {
 
     // MARK: Footer
 
-    /// where the installation is, and how to point Blockintosh at another one: the bottom of the page
+    /// where the installation is, and the way to its Manage installation tab: the bottom of the page
     private var footer: some View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: install?.usable == false ? "exclamationmark.triangle" : "folder")
@@ -718,18 +750,9 @@ struct ClassicGamePage: View {
                 }
             }.font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
             Spacer(minLength: 10)
-            if let install {
-                HStack(spacing: 14) {
-                    Button("Change folder") { model.locateDungeons(game) }
-                    if install.steam == true {
-                        Button(install.steamClient == nil ? "Locate Steam" : "Change Steam folder") {
-                            Task { await model.locateSteam(for: game) }
-                        }.help(install.steamClient.map { "Steam: " + $0 } ?? "Steam for Windows wasn’t found beside this installation")
-                    }
-                }
-                .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(LauncherTheme.mint)
-                .disabled(!model.canOperate).fixedSize()
-            }
+            // its folder, Steam and uninstalling are on the Manage installation tab
+            Button(install?.needsSteam == true ? "Set up Steam" : "Manage installation") { navigate(.builds) }
+                .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(LauncherTheme.mint).fixedSize()
         }.padding(.horizontal, 16).padding(.vertical, 12)
             .background(LauncherTheme.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
     }

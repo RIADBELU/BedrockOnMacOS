@@ -4,6 +4,7 @@ import SwiftUI
  * Launcher layout, with world activity, installed builds and recent worlds on the page. */
 struct ClassicDashboard: View {
     @EnvironmentObject private var model: LauncherModel
+    @State private var joiningServer = false
     let navigate: (LauncherPage) -> Void
     @State var selectedNews: NewsArticle? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -57,6 +58,7 @@ struct ClassicDashboard: View {
     private var statusHeader: some View {
         HStack(spacing: 10) {
             Spacer()
+            VoltraBanner().padding(.trailing, 8)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(model.gameStatusTitle).font(.system(size: 9, weight: .heavy))
@@ -65,7 +67,7 @@ struct ClassicDashboard: View {
                         Text(subtitle).font(.system(size: 8, weight: .bold)).monospacedDigit()
                             .foregroundStyle(LauncherTheme.wallpaperSecondary).lineLimit(1)
                     }
-                }.frame(maxWidth: 260, alignment: .trailing)
+                }
             }
             Button { navigate(model.busy || model.running ? .activity : .builds) } label: {
                 Group {
@@ -82,29 +84,51 @@ struct ClassicDashboard: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Blockintosh").font(.system(size: 42, weight: .bold)).tracking(-0.9)
+            Text("Minecraft: Bedrock Edition").font(.system(size: 42, weight: .bold)).tracking(-0.9)
                 .foregroundStyle(LauncherTheme.text).lineLimit(1).minimumScaleFactor(0.75)
                 .shadow(color: LauncherTheme.textShadow, radius: 3, y: 1)
             HStack(spacing: 18) {
                 if let progress = model.buildDownload {
                     BuildDownloadIndicator(progress: progress)
+                } else if model.canCancelLaunch(nil) || model.cancellingLaunch(nil) {
+                    // waiting on the launch: Play becomes a red Cancel
+                    LaunchCancelButton(cancelling: model.cancellingLaunch(nil), status: model.status, action: model.cancelLaunch)
                 } else if model.busy && !model.running {
-                    LauncherLoadingButton(title: model.status.hasPrefix("Starting") ? "STARTING" : "PREPARING", symbol: "play.fill")
+                    LauncherLoadingButton(title: model.closingGame(nil) ? "CLOSING…" : model.status.hasPrefix("Starting") ? "STARTING" : "PREPARING", symbol: "play.fill")
+                } else if model.running {
+                    // The game is open: Play becomes Stop (Cmd+Opt+Q), in red
+                    Button(action: model.quitGame) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "stop.circle.fill").font(.system(size: 13))
+                            Text("STOP")
+                        }.padding(.vertical, 3)
+                    }.buttonStyle(MintButtonStyle(stop: true))
+                        .help("Stop Minecraft now (Cmd+Opt+Q)")
                 } else {
                     Button(action: model.play) {
                         HStack(spacing: 10) {
-                            Image(systemName: model.running ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 13))
-                            Text(model.running ? "RUNNING" : model.busy ? "WORKING" : "PLAY")
+                            Image(systemName: "play.circle.fill").font(.system(size: 13))
+                            Text(model.busy ? "WORKING" : "PLAY")
                         }.padding(.vertical, 3)
                     }.buttonStyle(MintButtonStyle()).disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
                         .help(model.selectedBuild == nil ? "Install a Minecraft build to play" : "Launch the selected Minecraft build")
                 }
+                // The Editor is a Windows Bedrock tool: not offered for an iOS edition build.
+                if model.selectedBuild?.edition != "ios" {
+                Button { joiningServer = true } label: {
+                    Image(systemName: "server.rack")
+                }.buttonStyle(LauncherIconButtonStyle())
+                    .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
+                    .accessibilityLabel("Join Server")
+                    .help("Join a server: Minecraft starts and joins it once it's in")
+                    .sheet(isPresented: $joiningServer) { BedrockJoinServerSheet().environmentObject(model) }
                 Button(action: model.openEditor) {
                     Image(systemName: "square.and.pencil")
                 }.buttonStyle(LauncherIconButtonStyle())
                     .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
                     .accessibilityLabel("The Editor")
                     .help(model.selectedBuild == nil ? "Install a Minecraft build to use The Editor" : "Launch The Editor with the selected Minecraft build")
+                }
                 stat("SELECTED BUILD", value: model.selectedBuild?.version ?? "NOT INSTALLED", symbol: "clock.arrow.circlepath")
                 stat("SAVED WORLDS", value: "\(model.worlds.count) WORLDS", symbol: "hourglass")
                 stat("ACCOUNT", value: model.effectiveAccountName.uppercased(), symbol: "person.crop.circle")

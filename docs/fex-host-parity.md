@@ -63,9 +63,7 @@ comparison prefix; no world was opened. Native Window → Exit Full Screen
 restored the window, and closing it returned Wine and Xodus exit status 0. Log: `artifacts/fex-packaged-minecraft-host.log`.
 
 At this earlier checkpoint, sustained gameplay and Game Mode activation with
-Mullion remained interactive retests; build 59 results follow below. Earlier
-raw MetalSharp gameplay comparisons remain in
-`docs/metalsharp-4-comparison.md`.
+Mullion remained interactive retests; build 59 results follow below.
 
 
 ## Build 59: retain the host across repeated launches
@@ -112,5 +110,4 @@ renderer correctness. The user subsequently reported stretched peripheral
 block faces/textures in Mullion in both basic and Vibrant Visuals modes, and
 provided an annotated menu screenshot. That rendering defect remains under
 investigation separately from the host fix. Forcing Mullion to Metal 3 did not
-remove it (HUD and persistence confirmed by the user). Evidence and comparison
-results are recorded in `docs/mullion-peripheral-rendering.md`.
+remove it (HUD and persistence confirmed by the user).

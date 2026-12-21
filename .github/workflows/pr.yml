@@ -56,6 +56,11 @@ jobs:
         # Release CI packages assets/compiled-gdk; it must be rebuilt whenever patches/gdk or WineGDK's pin changes.
         run: python -B scripts/gdk_cache.py check
 
+      - name: WinRT DLLs match their sources
+        # Every Minecraft launch installs assets/compiled-winrt; it must be rebuilt whenever patches/winegdk, native/winrt
+        # or WineGDK's pin changes.
+        run: python -B scripts/winrt_cache.py check
+
       - name: UWP DLLs match their sources
         # Release CI packages assets/compiled-uwp; it must be rebuilt whenever patches/uwp changes.
         run: python -B scripts/uwp_cache.py check
@@ -115,6 +120,11 @@ jobs:
           sudo xcode-select -s "$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -1)"
           xcodebuild -version
           swift build --package-path native/BedrockOnMacOS -c release
+
+      - name: Launcher for Intel Macs (x86_64, release)
+        run: |
+          minimum="$(plutil -extract minimumMacOS raw release.json)"
+          swift build --package-path native/BedrockOnMacOS -c release --triple "x86_64-apple-macosx$minimum"
 
       - name: Windows modules (DLL injector, GPTK DLSS quality)
         run: |

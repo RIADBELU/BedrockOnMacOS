@@ -7,16 +7,18 @@ import tempfile
 import time
 
 SETTING = 'gptkDLSS'
-BACKENDS = ('d3dmetal', 'd3dmetal-gptk3')
+BACKENDS = ('d3dmetal', 'd3dmetal-gptk3', 'fex-d3dmetal')
 # Each GPTK keeps its own ray tracing preference. GPTK 3 renders ray-traced worlds, so it offers DXR unless turned off;
 # GPTK 4 aborts building acceleration structures (docs/gptk3-raytracing.md), so it refuses DXR unless turned on.
-RAY_TRACING = {'d3dmetal': ('gptk4RayTracing', False), 'd3dmetal-gptk3': ('gptk3RayTracing', True)}
+# GPTK 4 keeps one preference on both runtimes.
+RAY_TRACING = {'d3dmetal': ('gptk4RayTracing', False), 'fex-d3dmetal': ('gptk4RayTracing', False), 'd3dmetal-gptk3': ('gptk3RayTracing', True)}
 
 
 def enabled(identifier):
     """Whether Play runs GPTK with Apple's DLSS-to-MetalFX bridge and an NVIDIA identity (Minecraft offers DLSS only then)."""
     import launcher_graphics as graphics
-    value = graphics.read_settings(identifier).get(SETTING, False)
+    import launcher_defaults
+    value = launcher_defaults.value(identifier, SETTING, False)
     if type(value) is not bool:
         raise ValueError('Invalid GPTK DLSS preference.')
     return value
@@ -48,7 +50,8 @@ AUTOMATIC_SHARPNESS = {'1.5': '0', '1.75': '10', '2': '15'}
 
 def scale(identifier):
     import launcher_graphics as graphics
-    value = graphics.read_settings(identifier).get(SCALE_SETTING, 'off')
+    import launcher_defaults
+    value = launcher_defaults.value(identifier, SCALE_SETTING, 'off')
     if value not in SCALES:
         raise ValueError('GPTK MetalFX scale must be off, 1.5, 1.75 or 2.')
     return value
@@ -96,6 +99,9 @@ def configure_launch(identifier, env, backend):
     env['BOM_METALFX_SHARPNESS'] = '%g' % (int(amount) / 100)
     env['D3DMETAL_METALFX_CONFIG'] = ';'.join(f'd3d{api}.metalSpatialUpscale=True;d3d{api}.metalSpatialUpscaleFactor={value}'
                                               for api in (11, 12))
+    if backend == 'fex-d3dmetal':
+        import launcher_graphics as graphics
+        graphics.fex_gptk_display(env)
 
 
 UPSCALING_MARKER = '.blockintosh-game-upscaling-off'
@@ -152,7 +158,8 @@ def ray_tracing(identifier, backend):
     if backend not in RAY_TRACING:
         raise ValueError('Ray tracing preferences are per GPTK renderer.')
     name, default = RAY_TRACING[backend]
-    value = graphics.read_settings(identifier).get(name, default)
+    import launcher_defaults
+    value = launcher_defaults.value(identifier, name, default)
     if type(value) is not bool:
         raise ValueError('Invalid GPTK ray tracing preference.')
     return value
@@ -165,6 +172,20 @@ def save_ray_tracing(identifier, backend, value):
     graphics.save_settings(identifier, {RAY_TRACING[backend][0]: value})
 
 
+# NVIDIA's DLSS module, which a game ships and NGX turns the feature on for. GPTK 4 beta 4 looks for it beside the
+# program, as NVIDIA's NGX does, and without it answers "feature not found" (0xBAD00004, SuperSampling.Available 0);
+# the betas before it and GPTK 3 never looked. Minecraft ships none. Only the name counts: Apple's bridge runs MetalFX
+# and an empty file is enough.
+FEATURE_MODULE = 'nvngx_dlss.dll'
+
+
+def stage_feature_module(directory):
+    """Put an empty nvngx_dlss.dll in the launch's temporary folder, unless the game brought its own."""
+    directory = Path(directory)
+    if not any(path.name.casefold() == FEATURE_MODULE for path in directory.iterdir()):
+        (directory / FEATURE_MODULE).touch()
+
+
 def stage_bridge(environment, directory):
     """Expose the core beside the temporary EXE for NGX SDK filesystem lookup.
 
@@ -174,7 +195,8 @@ def stage_bridge(environment, directory):
     if environment.get('D3DM_ENABLE_METALFX') != '1':
         return
     overlay = Path(environment['WINEDLLPATH_PREPEND'])
-    source = overlay / 'x86_64-windows/nvngx.dll'
+    folder = 'aarch64-windows' if (overlay / 'aarch64-windows').is_dir() else 'x86_64-windows'   # FEX's GPTK 4
+    source = overlay / folder / 'nvngx.dll'
     if not source.is_file():
         raise RuntimeError('Missing selected MetalFX core: ' + str(source))
     aliases = ('nvngx.dll', '_nvngx.dll')
@@ -183,27 +205,30 @@ def stage_bridge(environment, directory):
             raise RuntimeError('The staged game already contains ' + path.name + '; it was not replaced.')
     for name in aliases:
         (Path(directory) / name).symlink_to(source)
+    stage_feature_module(directory)
 
 
 @contextmanager
 def launch_environment(plan, environment, *, metal4_diagnostic=False, nvidia=False, trace=True):
     """Keep the pinned renderer immutable and use its own PE/Unix bridge pair."""
-    if plan['id'] not in ('d3dmetal', 'd3dmetal-gptk3'):
+    if plan['id'] not in BACKENDS:
         raise RuntimeError('Experimental MetalFX requires a complete GPTK renderer.')
-    if metal4_diagnostic and plan['id'] != 'd3dmetal':
+    if metal4_diagnostic and plan['id'] not in ('d3dmetal', 'fex-d3dmetal'):
         raise RuntimeError('Metal 4 diagnostics require GPTK 4.')
-    wine = Path(plan['environment']['WINEDLLPATH_PREPEND'])
+    fex = plan['id'] == 'fex-d3dmetal'
+    wine = Path(plan['environment']['D3DMETAL_RUNTIME_DIR']) / 'wine' if fex else Path(plan['environment']['WINEDLLPATH_PREPEND'])
+    windows, unix = ('aarch64-windows', 'aarch64-unix') if fex else ('x86_64-windows', 'x86_64-unix')
     sources = [wine / folder / name for folder, name in (
-        ('x86_64-windows', 'nvngx-on-metalfx.dll'),
-        ('x86_64-unix', 'nvngx-on-metalfx.so'),
-        ('x86_64-windows', 'nvapi64.dll'),
-        ('x86_64-unix', 'nvapi64.so'))]
+        (windows, 'nvngx-on-metalfx.dll'),
+        (unix, 'nvngx-on-metalfx.so'),
+        (windows, 'nvapi64.dll'),
+        (unix, 'nvapi64.so'))]
     for source in sources:
         if not source.is_file():
             raise RuntimeError('Missing matched GPTK MetalFX component: ' + str(source))
     with tempfile.TemporaryDirectory(prefix='blockintosh-metalfx-') as temporary:
         overlay = Path(temporary)
-        for folder in ('x86_64-windows', 'x86_64-unix'):
+        for folder in (windows, unix):
             destination = overlay / folder
             destination.mkdir()
             for source in (wine / folder).iterdir():

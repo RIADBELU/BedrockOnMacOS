@@ -154,7 +154,7 @@ class StableGPTKTests(unittest.TestCase):
                 if failure:
                     with self.assertRaisesRegex(RuntimeError, 'failed verification'):
                         service.main()
-                    self.assertEqual(graphics.read_backend(profile), 'd3dmetal')
+                    self.assertEqual(graphics.read_backend(profile), 'dxmt')  # unchanged: the automatic default
                 else:
                     service.main()
                     self.assertEqual(graphics.read_backend(profile), 'd3dmetal-gptk3')
@@ -210,7 +210,7 @@ class StableGPTKTests(unittest.TestCase):
         core.write_bytes(b'paired core fixture')
         self.assertEqual(graphics.runtime_plan('d3dmetal-gptk3')['overrides'], ['d3d11,d3d12,d3d12core,dxgi=b'])
         self.assertEqual(graphics.runtime_plan('d3dmetal-gptk3', d3d11_only=True)['overrides'],
-                         ['d3d11,dxgi=b', 'd3d12,d3d12core=d'])
+                         ['d3d11,dxgi=b', 'd3d12=n', 'd3d12core=d'])
 
     def test_dmg_detaches_even_when_payload_is_invalid(self):
         image = self.root / 'evaluation.dmg'; image.touch()
@@ -236,7 +236,7 @@ class StableGPTKTests(unittest.TestCase):
         archive = lifecycle.archive_profile(profile['id'], self.root / 'profile.bomprofile')
         restored = lifecycle.restore_profile(archive)
         self.assertEqual(graphics.read_backend(restored['id']), 'd3dmetal-gptk3')
-        self.assertEqual(graphics.read_backend(other['id']), 'd3dmetal')
+        self.assertEqual(graphics.read_backend(other['id']), 'dxmt')  # the automatic default
 
     def test_new_shortcut_records_stable_renderer(self):
         template = self.root / 'Launcher.app'

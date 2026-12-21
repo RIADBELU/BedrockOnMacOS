@@ -42,6 +42,10 @@ trademarks of Apple Inc. Blockintosh is an independent community project. It
 is not an official Minecraft product and is not approved by or associated with
 Mojang, Microsoft or Apple.
 
+The Voltra name and logo (`voltra-mark.svg` in the launcher's resources) belong to
+Voltra, Blockintosh's server hosting partner. The launcher shows them only to
+link to voltra.gg; the project's license does not cover them.
+
 ## Contact
 
 To ask about a use of the name or logo, open an issue on the

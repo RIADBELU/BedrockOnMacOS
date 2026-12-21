@@ -30,7 +30,10 @@ Original files are renamed into unique dated backups under
 `Application Support/BedrockOnMacOS/backups/treatment-cache/<profile>/<edition>/`.
 The manifest records original relative paths and prefix for recovery. Open them
 with **Open cache backups**. Backups are retained, including across Reset
-Launcher; repeated automatic launches create additional backups. A failed move
+Launcher. Each new backup keeps the newest three finished backups of that
+profile and edition and removes older ones; a backup whose manifest still says
+`moving` is never removed. **Settings → App & storage → Storage & caches** can
+clear the finished backups at once. A failed move
 rolls back earlier moves; if rollback itself fails, the error identifies the
 recovery manifest. Cross-volume renames fail without deleting the originals.
 Worlds, game options, other profiles/editions and sign-in credentials are not

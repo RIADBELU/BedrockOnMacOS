@@ -1,16 +1,28 @@
-"""Install Xbox signing dependencies into a project-local virtual environment."""
+"""Install Xbox signing dependencies into a project-local virtual environment.
+
+  scripts/prepare-launcher-auth.py                         artifacts/launcher-python (arm64, Homebrew's pinned bottle)
+  scripts/prepare-launcher-auth.py --architecture x86_64   artifacts/launcher-python-x86_64, for Blockintosh Intel:
+      python.org's pinned installer (Homebrew has no Intel bottle for macOS 15), its framework thinned to x86_64
+"""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import os
 import tarfile
+import tempfile
 
 root = Path(__file__).resolve().parent.parent
-folder = root / 'artifacts/launcher-python'
-base = root / 'artifacts/launcher-python-base'
-record = json.loads((root / 'sources.lock.json').read_text())['launcher_python']
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('--architecture', choices=('arm64', 'x86_64'), default='arm64')
+architecture = parser.parse_args().architecture
+suffix = '' if architecture == 'arm64' else '-x86_64'
+folder = root / ('artifacts/launcher-python' + suffix)
+base = root / ('artifacts/launcher-python' + suffix + '-base')
+record = json.loads((root / 'sources.lock.json').read_text())['launcher_python' + suffix.replace('-', '_')]
 
 
 def is_macho(path):
@@ -156,6 +168,62 @@ def pinned_interpreter():
     return interpreter
 
 
+def python_org_interpreter():
+    """python.org's pinned framework (universal2, macOS 11), unpacked from its signed installer without installing
+    it, thinned to x86_64, and pointed at itself instead of /Library/Frameworks: relative names (@executable_path,
+    @loader_path), which fit where the installer's binaries have no room for a longer absolute path."""
+    version = record['version'].rsplit('.', 1)[0]
+    framework = base / 'Python.framework'
+    interpreter = framework / 'Versions' / version / 'bin' / ('python' + version)
+    if interpreter.is_file():
+        return interpreter
+    archive = root / 'artifacts' / record['archive']
+    if not archive.is_file() or hashlib.sha256(archive.read_bytes()).hexdigest() != record['sha256']:
+        raise SystemExit('Download the pinned python.org installer to ' + str(archive) + ': ' + record['url'])
+    signature = subprocess.run(['/usr/sbin/pkgutil', '--check-signature', str(archive)], capture_output=True, text=True)
+    if signature.returncode or record['signer'] not in signature.stdout:
+        raise SystemExit(str(archive) + ' is not signed by ' + record['signer'] + '.')
+    if base.exists():
+        remove_tree(base)
+    with tempfile.TemporaryDirectory(prefix='.python-org-', dir=root / 'artifacts') as work:
+        expanded = Path(work) / 'expanded'
+        subprocess.run(['/usr/sbin/pkgutil', '--expand-full', str(archive), str(expanded)], check=True)
+        base.mkdir(parents=True)
+        subprocess.run(['/usr/bin/ditto', str(expanded / record['package'] / 'Payload'), str(framework)], check=True)
+    # Tcl/Tk is for tkinter, which the launcher doesn't use (packaging leaves tkinter out)
+    shutil.rmtree(framework / 'Versions' / version / 'Frameworks', ignore_errors=True)
+    installed = '/Library/Frameworks/Python.framework'
+
+    def relative(binary, name, executable):
+        target = framework / name.removeprefix(installed + '/')
+        return ('@executable_path/' if executable else '@loader_path/') + os.path.relpath(target, binary.parent)
+    for path in sorted(framework.rglob('*')):
+        if path.is_symlink() or not path.is_file() or not is_macho(path):
+            continue
+        path.chmod(path.stat().st_mode | 0o200)
+        archs = subprocess.run(['/usr/bin/lipo', '-archs', str(path)], capture_output=True, text=True).stdout.split()
+        if 'x86_64' not in archs:
+            raise SystemExit('The python.org framework has no x86_64 slice: ' + str(path))
+        if len(archs) > 1:
+            subprocess.run(['/usr/bin/lipo', '-thin', 'x86_64', str(path), '-output', str(path)], check=True)
+        executable = 'EXECUTE' in subprocess.run(['/usr/bin/otool', '-hv', str(path)], capture_output=True, text=True).stdout
+        listed = subprocess.run(['/usr/bin/otool', '-L', str(path)], capture_output=True, text=True).stdout.splitlines()[1:]
+        changes = []
+        for line in listed:
+            dependency = line.strip().split(' (compatibility version', 1)[0]
+            if dependency.startswith(installed + '/'):
+                changes += ['-change', dependency, relative(path, dependency, executable)]
+        identity = subprocess.run(['/usr/bin/otool', '-D', str(path)], capture_output=True, text=True).stdout.splitlines()[1:]
+        if identity and identity[0].startswith(installed + '/'):
+            changes += ['-id', '@loader_path/' + path.name]
+        if changes:
+            subprocess.run(['/usr/bin/install_name_tool', *changes, str(path)], capture_output=True, check=True)
+        subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(path)], capture_output=True, check=True)
+    for stray in framework.rglob('.DS_Store'):
+        stray.unlink()
+    return interpreter
+
+
 def built_from(interpreter):
     """Whether the existing environment already uses the pinned interpreter."""
     config = folder / 'pyvenv.cfg'
@@ -165,6 +233,20 @@ def built_from(interpreter):
     return any(line.strip() == 'home = ' + home for line in config.read_text().splitlines())
 
 
+if architecture == 'x86_64':
+    # No venv: a copied interpreter would lose the framework its relative names point at. The packages go into this
+    # private framework's own site-packages, which packaging copies, and bin/python3 names its interpreter.
+    interpreter = python_org_interpreter()
+    subprocess.run([str(interpreter), '-m', 'ensurepip'], check=True, capture_output=True)
+    subprocess.run([str(interpreter), '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
+                    '-r', str(root / 'scripts/requirements-auth-x86_64.txt')], check=True)
+    # (a script, not a link: the framework finds its libraries from the interpreter's own path)
+    (folder / 'bin').mkdir(parents=True, exist_ok=True)
+    (folder / 'bin/python3').unlink(missing_ok=True)
+    (folder / 'bin/python3').write_text('#!/bin/sh\nexec "' + str(interpreter.resolve()) + '" "$@"\n')
+    (folder / 'bin/python3').chmod(0o755)
+    print('Xbox signing environment ready:', folder, '(x86_64)')
+    raise SystemExit(0)
 interpreter = pinned_interpreter()
 if not built_from(interpreter):
     # The venv records its base interpreter, so one built from the machine's own

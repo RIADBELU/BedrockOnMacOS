@@ -62,6 +62,29 @@ Prefixes live in `dungeons/prefixes/<lane>/<game>/<profile>`. Xbox sign-out scru
   for the Steam folder (LOCATE STEAM). The app ID comes from the library's `appmanifest_*.acf`, else one of that Steam's
   libraries, else the game's own (Dungeons 1672970, Dungeons II 1912410). Steam keeps its sign-in in Blockintosh's
   prefix for the game; Blockintosh never handles it. Steam closes when the game does.
+- **Blockintosh's own Steam.** Each game's **Manage installation** tab (`GameInstallation.swift`) shows where the
+  game is installed, with Locate, Change folder, Download and Uninstall, and a Steam panel. When no Steam was found for
+  the game, **Set Up Steam** installs one (`scripts/launcher_steam.py`):
+  - It downloads Valve's `SteamSetup.exe` over HTTPS from `steamstatic.com` only, and runs it silently (`/S`) in one
+    prefix, `steam/prefix` in Blockintosh's data folder.
+  - **Start Steam** shows the client (the button is **Stop Steam** while it runs, also when Play started it). The player signs in and installs the game there; Blockintosh never handles that
+    sign-in. A game Steam has finished installing (`StateFlags` 4 in its `appmanifest`) is taken up without Locate
+    (`adopt_steam_games`). One the player then removes from Blockintosh isn't taken up again until they locate it.
+  - A game from that library has `ownSteam` set and **runs in Steam's prefix**, not in a prefix of its own, so the
+    launch uses the sign-in made there. Two such games can't run at once; the second launch says so.
+  - **One prefix, both runtimes.** It is made on the runtime selected at setup. When the other is selected, the next
+    start (Open Steam, or Play) updates it in place: every Wine session in it is stopped, `system.reg`, `user.reg` and
+    `userdef.reg` are copied to `.blockintosh-steam-registry/<lane>`, and the selected runtime's `wineboot -u -r`
+    rewrites Wine's files (`-r` keeps Steam's Run key from starting it). Steam, its sign-in and its games are untouched.
+    Stamps: `.blockintosh-steam-runtime` (the runtime's record) and `.blockintosh-steam-lane`.
+  - **Uninstall Steam** asks first, then deletes the prefix: Steam, its sign-in files and the games in its own
+    library. Blockintosh forgets those games; an installation elsewhere is kept. It refuses a prefix it didn't make.
+  - A game's Play page looks for Steam finishing its download every few seconds while Steam is set up and the game
+    isn't installed, so DOWNLOAD turns into PLAY by itself. A located folder that is gone is replaced by Steam's copy.
+  - Backend commands: `steam-status|setup|open|close|uninstall --game <game> --engine <engine>`.
+  - Tested (December 2026, Blockintosh Wine 8.1): setup on Rosetta, Steam's self-update and interface on Rosetta and
+    on FEX, and the update Rosetta → FEX → Rosetta. Minecraft Legends installed in it, taken up as PLAY and played on Rosetta. Not tested: Play from it on FEX, Dungeons and
+    Dungeons II from it, and Uninstall Steam on a real installation (unit tests only).
 - **Dungeons 1 (Steam).** Not GDK. Its executable is protected and checks ownership through the Steam client, which
   the launch starts as above. Its Microsoft sign-in (XAL, in Unreal's CEF browser) returned to Microsoft's
   `oauth20_desktop.srf` page forever: `CredEnumerateW` adds what Wine's macOS Keychain credential listing returns to the
@@ -71,6 +94,13 @@ Prefixes live in `dungeons/prefixes/<lane>/<game>/<profile>`. Xbox sign-out scru
   finds that internal function by CrossOver's pattern (once in Blockintosh Wine 6.0's `advapi32`) and makes it
   return 0. The runtime stays as signed, and Steam and other programs are unaffected. The Microsoft Store and Xbox PC
   (GDK) build goes through WineGDK like Dungeons II, and the same fix applies inside its `Dungeons.exe`.
+- **Controllers.** Every launch (Dungeons, Dungeons II and Legends, any edition) sets up Wine's SDL controller bus as
+  Bedrock's does (`scripts/launcher_controllers.py`): its environment before `wineboot` starts WineBus, then the
+  prefix's WineBus settings (SDL on, controllers mapped, Sony pads through SDL). Without it a controller never became
+  an XInput pad in these prefixes: `tests/controller_probe.c`, run in Dungeons II's prefix with the game's
+  environment, found none until the bus was set up. Steam wasn't the cause. Wine's crash window is also off in these
+  prefixes (`WineDbg\ShowCrashDialog`), so Steam's `steamwebhelper.exe`, which can crash and is restarted by Steam,
+  doesn't interrupt the launch.
 - **Game hosts.** `MinecraftDungeons{,2}{,FEX}GameHost.app` are built by `scripts/build-game-host.py --dungeons` from
   the compiled icons in `assets/compiled-icon-cache` (`dungeonscontainer`, `dungeons2container`, and `legendscontainer`
   for Legends' hosts). An icon changed in its `.icon` source must be recompiled with Xcode 27's actool
@@ -120,6 +150,25 @@ Each game's page has a **Mods** tab beside Play, laid out like Bedrock's Add-ons
 - Downloads accept only the provider's HTTPS hosts, including after redirects. CurseForge files are checked against
   their SHA-1/MD5 and length. Images load only from `forgecdn.net` and `staticdelivery.nexusmods.com`, and project
   links open only CurseForge or Nexus Mods.
+
+**Mods made for an earlier version of Dungeons II.** A Blueprint mod calls the game's functions through script imports,
+hashes of paths such as `/Script/InventorySystem.InventoryHelperLibrary:GetTotalEffectValue`. When an update removes
+one, a mod built before it still imports it, the import resolves to nothing, and Unreal's Blueprint VM calls a null
+function (`EX_CallMath`): the game crashes. Game version 1.2.2 removed `MinimapHelpersLibrary` (with `GetDefaultFont`),
+`InventoryHelperLibrary`'s `GetTotalEffectValue` and `GetTotalEffectDescription` (now `GetAllTotalEffectsEntries`) and
+`SWWorldActor.GetReplicatedSoulStormData`. NeoRune mods built for 1.2.1 call them:
+- Item Stats 1.5 and Dungeon Metrics 1.4.1 crashed at the main menu, through NeoRune's shared "mods loaded" mark
+  (`GetDefaultFont`), the same way on Windows;
+- their tooltips call `GetTotalEffectValue`.
+
+Blueprint Loader 2.8, WASD Controls and the other Blueprint mods import nothing missing. Without mods, and with
+Blueprint Loader alone, the game reaches its menu (Rosetta, GPTK 4, December 2026).
+
+`scripts/launcher_iostore.py` reads the game's script objects (`Paks/global.utoc`) and each mod's imports (its
+`.utoc`/`.ucas`), read only. Before each launch, `link_into_mirror` leaves out a mod that imports something the game
+lacks, from the library or from the game folder's own `~mods` (taken out of the mirror only), and says why. The Installed
+list marks it **NEEDS UPDATE** (`problem` in `dungeons-mods-installed`). A container it can't read (compressed, another
+layout) counts as fine. Its author has to rebuild it for the current game; NeoRune regenerates its API from the game.
 
 **Install and remove:**
 - Both hold the launcher's operation lock and need the game closed. The Dungeons process is found by its mirror path.

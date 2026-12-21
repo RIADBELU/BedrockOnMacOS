@@ -5,9 +5,14 @@ struct OnboardingStatus: Decodable {
     let store: StoreStatus
     let storeScope: String
     let xodusAvailable: Bool
+    let xboxLinked: Bool?
+    let xboxPrepared: Bool?
     let rosetta: Rosetta
-    var signedIn: Bool { store.available && store.saved }
-    var ready: Bool { signedIn && rosetta.ready }
+    func isSignedIn(unified: Bool) -> Bool {
+        store.available && store.saved &&
+            (!unified || (xboxLinked == true && xboxPrepared == true))
+    }
+    func isReady(unified: Bool) -> Bool { isSignedIn(unified: unified) && rosetta.ready }
 }
 
 enum OnboardingStep: Int, CaseIterable {
@@ -59,8 +64,11 @@ final class LauncherOnboardingModel: ObservableObject {
                 return
             }
             snapshot = result
-            if !result.signedIn { step = .signIn }
-            if step == .ready && !result.ready { step = result.signedIn ? .compatibility : .signIn }
+            let signedIn = result.isSignedIn(unified: model.unifiedSignInEnabled)
+            if !signedIn { step = .signIn }
+            if step == .ready && !result.isReady(unified: model.unifiedSignInEnabled) {
+                step = signedIn ? .compatibility : .signIn
+            }
         } catch {
             let detail = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             message = detail.isEmpty ? "Setup could not finish. Please try again." : detail
@@ -68,7 +76,7 @@ final class LauncherOnboardingModel: ObservableObject {
     }
 
     func finish(_ model: LauncherModel) {
-        guard snapshot?.ready == true, !working else { return }
+        guard snapshot?.isReady(unified: model.unifiedSignInEnabled) == true, !working else { return }
         defaults.set(true, forKey: "onboardingCompleted.v1")
         model.onboardingPresented = false
     }
@@ -100,7 +108,7 @@ struct LauncherOnboardingView: View {
             }.scrollIndicators(.hidden)
         }
         .animation(LauncherMotion.animation(reduceMotion: reduceMotion), value: setup.step)
-        .animation(LauncherMotion.animation(reduceMotion: reduceMotion), value: setup.snapshot?.signedIn)
+        .animation(LauncherMotion.animation(reduceMotion: reduceMotion), value: signedIn)
         .task { await setup.check(model) }
     }
 
@@ -153,7 +161,7 @@ struct LauncherOnboardingView: View {
 
     private func completed(_ step: OnboardingStep) -> Bool {
         switch step {
-        case .signIn: setup.snapshot?.signedIn == true
+        case .signIn: signedIn
         case .compatibility: setup.snapshot?.rosetta.ready == true
         case .ready: false
         }
@@ -201,21 +209,38 @@ struct LauncherOnboardingView: View {
                     MicrosoftSetupMark().padding(17)
                 }.frame(width: 64, height: 64)
                 Spacer()
-                statusPill(setup.snapshot?.signedIn == true ? "CONNECTED" : "REQUIRED", verified: setup.snapshot?.signedIn == true)
+                statusPill(signedIn ? "CONNECTED" : "REQUIRED", verified: signedIn)
             }
             VStack(alignment: .leading, spacing: 9) {
-                Text(setup.snapshot?.signedIn == true ? "You’re signed in." : "First, your Microsoft account.")
+                Text(signedIn ? "You’re signed in." : (model.unifiedSignInEnabled
+                     ? "Sign in to Microsoft." : "Sign in to Microsoft Store."))
                     .font(.system(size: 26, weight: .heavy)).tracking(-0.7)
-                Text(setup.snapshot?.signedIn == true
-                     ? "Your Microsoft Store credentials are saved. You can continue to your Mac’s setup."
-                     : LauncherRelease.isUnifiedAuth
-                        ? "Sign in once with Microsoft for your Minecraft Store license and Xbox online play."
-                        : "Sign in with Microsoft so Minecraft can use your Store license.")
+                Text(signedIn
+                     ? (model.unifiedSignInEnabled
+                        ? "Your Store and Xbox sign-in are saved together. Continue to your Mac’s setup."
+                        : "Your Microsoft Store credentials are saved. You can continue to your Mac’s setup.")
+                     : (model.unifiedSignInEnabled
+                        ? "Use the Microsoft account that owns Minecraft. One sign-in connects the Store and Xbox."
+                        : "Use the Microsoft account that owns Minecraft. Xbox sign-in can use a different account."))
                     .font(.system(size: 12)).foregroundStyle(LauncherTheme.muted).lineSpacing(4)
+            }
+            if LauncherRelease.hasUnifiedAuthEngine {
+                Toggle(isOn: $model.unifiedSignInEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Use one sign-in for Store + Xbox").font(.system(size: 11, weight: .semibold))
+                        Text(model.unifiedSignInEnabled
+                             ? "Turn off to connect Store and Xbox accounts separately."
+                             : "Turn on to connect both with the same Microsoft account.")
+                            .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
+                    }
+                }.toggleStyle(.switch).disabled(setup.working || !model.canOperate)
             }
             VStack(alignment: .leading, spacing: 12) {
                 instruction("1", title: "Open Microsoft sign-in", detail: "A separate sign-in window will appear.")
-                instruction("2", title: "Use the account that owns Minecraft", detail: "Finish every Microsoft prompt, including verification.")
+                instruction("2", title: "Use the account that owns Minecraft",
+                            detail: model.unifiedSignInEnabled
+                                ? "This connects Store licensing and Xbox online play."
+                                : "Finish every prompt. Xbox can be connected separately later.")
                 instruction("3", title: "Come back here", detail: "We’ll confirm your sign-in was saved before you continue.")
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                 .background(LauncherTheme.frame.opacity(0.38), in: RoundedRectangle(cornerRadius: 15))
@@ -223,8 +248,8 @@ struct LauncherOnboardingView: View {
             else if setup.snapshot?.xodusAvailable == false {
                 note("Microsoft sign-in components are missing. Reinstall Blockintosh to sign in.", symbol: "exclamationmark.circle")
             } else {
-                note(LauncherRelease.isUnifiedAuth
-                     ? "The same Microsoft account will connect the Store and Xbox."
+                note(model.unifiedSignInEnabled
+                     ? "The same Microsoft account connects Store licensing and Xbox online play."
                      : "Xbox online sign-in is separate. You can add it in Accounts after setup.", symbol: "info.circle")
             }
         }
@@ -290,7 +315,10 @@ struct LauncherOnboardingView: View {
                 }.font(.system(size: 11, weight: .medium)).foregroundStyle(LauncherTheme.mint)
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
                 .background(LauncherTheme.frame.opacity(0.38), in: RoundedRectangle(cornerRadius: 15))
-            note("Minecraft checks your license when you download or play. Use the same Microsoft account for Xbox online play.", symbol: "checkmark.shield")
+            note(model.unifiedSignInEnabled
+                 ? "Minecraft checks your Store license when you download or play. Xbox uses the same Microsoft sign-in."
+                 : "Minecraft checks your Store license when you download or play. Xbox online play can use another account.",
+                 symbol: "checkmark.shield")
         }
     }
 
@@ -299,7 +327,7 @@ struct LauncherOnboardingView: View {
             Button(action: primaryAction) {
                 HStack(spacing: 9) {
                     Text(primaryTitle)
-                    Image(systemName: setup.step == .signIn && setup.snapshot?.signedIn != true ? "arrow.up.right" : "arrow.right")
+                    Image(systemName: setup.step == .signIn && !signedIn ? "arrow.up.right" : "arrow.right")
                 }.frame(maxWidth: .infinity).padding(.vertical, 7)
             }.buttonStyle(MintButtonStyle()).disabled(!primaryEnabled)
             HStack {
@@ -323,7 +351,7 @@ struct LauncherOnboardingView: View {
     private var primaryTitle: String {
         if setup.working { return setup.operation == "Checking your setup…" ? "CHECKING…" : "WAITING FOR SETUP…" }
         switch setup.step {
-        case .signIn: return setup.snapshot?.signedIn == true ? "CONTINUE" : "SIGN IN WITH MICROSOFT"
+        case .signIn: return signedIn ? "CONTINUE" : "SIGN IN WITH MICROSOFT"
         case .compatibility: return setup.snapshot?.rosetta.ready == true ? "CONTINUE" : "INSTALL ROSETTA"
         case .ready: return model.installed.isEmpty ? "CHOOSE A MINECRAFT BUILD" : "OPEN LAUNCHER"
         }
@@ -331,15 +359,15 @@ struct LauncherOnboardingView: View {
     private var primaryEnabled: Bool {
         guard !setup.working, model.canOperate, let snapshot = setup.snapshot else { return false }
         switch setup.step {
-        case .signIn: return snapshot.signedIn || snapshot.xodusAvailable
+        case .signIn: return snapshot.isSignedIn(unified: model.unifiedSignInEnabled) || snapshot.xodusAvailable
         case .compatibility: return snapshot.rosetta.ready || setup.agreedToRosetta
-        case .ready: return snapshot.ready
+        case .ready: return snapshot.isReady(unified: model.unifiedSignInEnabled)
         }
     }
     private func primaryAction() {
         switch setup.step {
         case .signIn:
-            if setup.snapshot?.signedIn == true { setup.step = .compatibility }
+            if signedIn { setup.step = .compatibility }
             else { Task { await setup.signIn(model) } }
         case .compatibility:
             if setup.snapshot?.rosetta.ready == true { setup.step = .ready }
@@ -347,6 +375,10 @@ struct LauncherOnboardingView: View {
         case .ready:
             setup.finish(model); finish()
         }
+    }
+
+    private var signedIn: Bool {
+        setup.snapshot?.isSignedIn(unified: model.unifiedSignInEnabled) == true
     }
 
     private var footer: some View {

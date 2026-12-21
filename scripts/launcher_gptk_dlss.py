@@ -25,8 +25,8 @@ LABELS = {'ultra_performance': 'Ultra Performance', 'performance': 'Performance'
 
 
 def quality(identifier):
-    import launcher_graphics as graphics
-    value = graphics.read_settings(identifier).get(SETTING, DEFAULT_QUALITY)
+    import launcher_defaults
+    value = launcher_defaults.value(identifier, SETTING, DEFAULT_QUALITY)
     return value if value in QUALITIES else DEFAULT_QUALITY
 
 

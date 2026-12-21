@@ -134,7 +134,7 @@ def main():
         manifest.update(release, channel='development', featureDebugBuild=True, localTestCandidate=True,
                         uwpPrototype=True, engine=launcher_metalsharp.RUNTIME_NAME + '-x86_64',
                         metalsharpVersion=lock['metalsharp_blockintosh']['metalsharpVersion'],
-                        graphics='bundled-gptk3-and-gptk4-beta3', uwpOverlay=record)
+                        graphics='bundled-gptk3-and-gptk4-beta4', uwpOverlay=record)
         (backend / 'bundle.json').write_text(json.dumps(manifest, indent=2) + '\n')
         info = plistlib.loads((contents / 'Info.plist').read_bytes())
         for key in list(info):

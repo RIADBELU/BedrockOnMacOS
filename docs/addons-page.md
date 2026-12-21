@@ -83,3 +83,26 @@ Linked label. Names, descriptions and icons are read through the installed link
 while record IDs and Finder actions retain the link’s profile/edition location.
 Broken links are skipped. Linked entries are managed in Finder; Remove Pack is
 disabled and the backend continues to reject removal through any symbolic link.
+
+## Global skin packs
+
+Custom geometry skin packs load only from Minecraft’s `premium_cache`, which the
+game prunes on its own. **Installed > Global skin packs** keeps them in
+`global-skin-packs/<pack UUID>/` in the launcher’s data folder (`pack/` holds the
+files, `.source.json` the name, signature, geometry flag, on/off and editions).
+Imports take a `.mcpack`, `.mcaddon`, `.zip` or folder with at least one skin
+pack; other pack types are refused, and a UUID already in the library is replaced
+only after the player confirms. Launcher Reset keeps the library.
+
+Before each GDK Release or Preview launch, `launch-experiment.py` copies every
+enabled pack for that edition into each Wine user’s
+`AppData/Roaming/Minecraft Bedrock[ Preview]/premium_cache/skin_packs/<pack UUID>`
+(the profile’s shared library for managed profiles). Copies are APFS clones or
+plain copies, never links, and are replaced when missing or changed.
+`.blockintosh-global-skins.json` beside them lists the folders the launcher
+placed; only those are ever replaced or removed, so a pack turned off or removed
+from the library leaves at the next launch and the player’s own folders, and any
+pack UUID the player already has there, are left alone. Writing the game’s
+`.lru.json` is off by default (`global-skins-setting --touch-lru on`), because its
+format is inferred. The `premium_cache` location is the one players use on
+Windows; UWP builds launch separately and are not covered.

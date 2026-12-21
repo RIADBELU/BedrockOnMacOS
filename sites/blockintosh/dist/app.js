@@ -70,6 +70,15 @@ function safeURL(value, base = feedURL) {
   } catch { return null; }
 }
 
+// Players install from disk images. From build 85 each release has two beside Sparkle's zip, named after it
+// (scripts/release_publish.py, scripts/build-dmg.py); the feed itself only lists the zip.
+function diskImages(download, build) {
+  const match = /^(\/multision\/blockintosh-releases\/releases\/download\/[^/]+\/)Blockintosh-(\d[^/]*)\.zip$/.exec(download?.pathname || '');
+  if (!match || !(parseFloat(build) >= 85)) return null;
+  const image = name => new URL(`${match[1]}${name}-${match[2]}.dmg`, download);
+  return { mac: image('Blockintosh'), intel: image('Blockintosh-Intel') };
+}
+
 async function fetchFile(url) {
   const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -125,8 +134,10 @@ function getReleases() {
 async function updateDownload() {
   const status = document.querySelector('[data-download-status]');
   const link = document.querySelector('[data-release-download]');
-  link.hidden = true;
+  const intel = document.querySelector('[data-release-intel]');
+  link.hidden = intel.hidden = true;
   link.removeAttribute('href');
+  intel.removeAttribute('href');
   status.textContent = 'Checking for a published download…';
   try {
     const releases = await getReleases();
@@ -137,9 +148,11 @@ async function updateDownload() {
       return;
     }
     status.textContent = `Blockintosh ${latest.version} · Build ${latest.build}. Review the release notes and requirements before installing.`;
-    link.href = latest.download.href;
-    link.textContent = `Download ${latest.version} for macOS`;
+    const images = diskImages(latest.download, latest.build);
+    link.href = (images?.mac || latest.download).href;
+    link.textContent = images ? `Download ${latest.version} for Apple Silicon` : `Download ${latest.version} for macOS`;
     link.hidden = false;
+    if (images) { intel.href = images.intel.href; intel.hidden = false; }
   } catch {
     status.textContent = 'A public download is not available right now. The release feed may not be published yet. Please try again later.';
   }
@@ -241,7 +254,7 @@ async function showChangelog() {
       article.append(notes);
       if (release.download) {
         const download = element('a', 'Download this release', 'button secondary');
-        download.href = release.download.href;
+        download.href = (diskImages(release.download, release.build)?.mac || release.download).href;
         article.append(download);
       }
       list.append(article);

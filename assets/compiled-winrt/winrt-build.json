@@ -1,0 +1,25 @@
+{
+  "wineGDK": "75637b674e1f191e65753663c4c0c32bea05ba6e",
+  "localPatches": {
+    "0001-data-transfer-manager-macos.patch": "eb8276e7da0f5680e97c2b242a1b5ba1ea0eb3f1310645c118cd64518ccffa63",
+    "0002-data-transfer-method-metadata.patch": "c0a26534d3af14c33e4edd0d134f49e06e2a4090f9872e32708ceb939aafeaac",
+    "0003-core-input-view-no-touch-keyboard.patch": "b8851c3acf28ce0c160f57d59b0140472d7881d065f396be027929437ff20a89",
+    "0004-native-macos-file-picker.patch": "ecc5f83e23aa7fd82c006bc9659482bb092cfb0a7d42351bb7a16c90d1672209",
+    "0005-file-save-picker.patch": "6ec2431cd854c2ae9f47ca6936dff19b0309c82ad3f3bc3fdcd0a9361ecd511c",
+    "0006-native-macos-save-picker.patch": "5e96534c8eecf133d09c86fc1425581ebf58f8895baac4eba676a75450988c54",
+    "0007-native-picker-completion.patch": "cb3658b2ee3212cb30df6ec023c2888612e5a32bdf6c0e386371dcf960aaf34b",
+    "0008-native-picker-modal-loop.patch": "8f74d480ce9b40a8bc220a28f8f7934523869151ffa0dacd2e518cb409536049",
+    "0009-app-sdk-file-save-picker.patch": "4551b3545f6905778acba4e2ab14a8cf7253d2503ea7991eb64542c0bd614747"
+  },
+  "headers": {
+    "macos_picker.h": "f4381c87e8fa5bc5b557db89d2ce099d928dcdbbb162db117e93f6d1edd51ebf",
+    "macos_storage_file.h": "63f34a7dddd1479a160ffaa92dd924c3ad8646689e9cfa8754384893ecc83520"
+  },
+  "sha256": {
+    "twinapi.appcore.dll": "3ec863d3e912ab25d4032a845ab1774847ba34a34dca55fb570028432013d8e7",
+    "wintypes.dll": "6d03e5c8cff518b6069ba998ad389e79fafbd2bff9fb066b7fca4a08cf0f39d3",
+    "windows.ui.core.textinput.dll": "55390f91b160970003850d199be150a5ced2c6ccf40dee6ae3a83fcde31704c1",
+    "windows.web.dll": "f4b3cc0c0df0bbf10a7442d252ec4726da8b3adea074e1dadb65b70b18d2e45f",
+    "blockintosh.pickers.dll": "8fd85516ec6d11da130741a343080441714bbb68f81d74181637bb808f85c174"
+  }
+}

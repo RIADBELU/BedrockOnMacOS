@@ -21,6 +21,8 @@ class ArkeSettingsTests(unittest.TestCase):
         self.root = Path(temp.name)
         for module in (profiles, service):
             scope = patch.object(module, 'DATA', self.root); scope.start(); self.addCleanup(scope.stop)
+        # these are Arke's requirements over the defaults a profile always had, not this Mac's automatic ones
+        scope = patch('launcher_defaults.automatic', return_value=False); scope.start(); self.addCleanup(scope.stop)
         self.profile = profiles.create_profile('Shaders')
         self.identifier = self.profile['id']
         self.prefix = Path(self.profile['prefixes']['metalsharp-fex'])

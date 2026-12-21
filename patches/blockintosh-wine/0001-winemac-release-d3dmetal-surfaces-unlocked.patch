@@ -1,0 +1,37 @@
+winemac: Release a window's D3DMetal client surfaces after its window data lock (#37).
+
+For blockintosh-wine's patches/wine-x86_64.patch (MetalSharp Wine src/wine-x86_64 03d6b73c, Blockintosh Wine 7.0);
+the arm64 Wine has no D3DMetal client surfaces. Releasing a client surface takes win32u's surfaces lock, which a thread
+presenting one (client_surface_present -> macdrv_client_surface_update -> get_win_data) holds while it waits for the
+window data lock. macdrv_DestroyWindow released them with that lock held, so a program that makes a swap chain on a
+window of its own and destroys it on another thread (a client DLL looking for the swap chain's Present) and the
+game's main thread presenting waited on each other for good.
+
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1506,6 +1506,7 @@
+ void macdrv_DestroyWindow(HWND hwnd)
+ {
+     struct macdrv_win_data *data;
++    CFMutableArrayRef d3dmetal_client_surfaces;
+ 
+     TRACE("%p\n", hwnd);
+ 
+@@ -1524,10 +1525,16 @@
+     }
+ 
+     /* MS HACK 22435 */
+-    if (data->d3dmetal_client_surfaces) CFRelease(data->d3dmetal_client_surfaces);
++    d3dmetal_client_surfaces = data->d3dmetal_client_surfaces;
++    data->d3dmetal_client_surfaces = NULL;
+ 
+     CFDictionaryRemoveValue(win_datas, hwnd);
+     release_win_data(data);
++    /* Released without the window data lock: releasing a client surface takes win32u's surfaces lock, and a thread
++     * presenting one (client_surface_present, then the update that calls get_win_data) holds that lock while it waits
++     * for this one. A program that makes a swap chain on a window of its own and destroys it on another thread than
++     * the game's would leave both threads waiting. */
++    if (d3dmetal_client_surfaces) CFRelease(d3dmetal_client_surfaces);
+     free(data);
+ }
+ 

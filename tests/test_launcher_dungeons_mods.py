@@ -189,6 +189,47 @@ class ModLibraryTests(unittest.TestCase):
                                            'BlueprintLoader/BlueprintLoader_P.ucas': b'c'}, provider='nexus')
         self.assertEqual(mods.game_folder_mods('dungeons2', self.folder / 'nothing'), [])
 
+    def test_dungeons_ii_mods_made_for_an_earlier_game_are_left_out(self):
+        import launcher_iostore
+        from test_launcher_iostore import container, game, package, script
+        launcher_iostore._cache.clear()
+        root = installation(self.folder / 'game', 'Microsoft.MinecraftDungeons2', agility=True)
+        paks = root / mods.PAKS
+        game(paks, [script(1), script(2)])
+
+        def mod(name, imports):
+            utoc = container(self.folder / 'built' / name / (name + '_P.utoc'),
+                             [(launcher_iostore.CHUNK_EXPORT_BUNDLE_DATA, package('/Game/Mods/' + name + '/ModActor', imports))])
+            return {name + '/' + path.name: path.read_bytes() for path in utoc.parent.iterdir()} | {name + '/' + name + '_P.pak': b'p'}
+        self.install('dungeons2', mod('ItemStats', [script(1), script(9)]), project=30, name='Item Stats', provider='nexus')
+        self.install('dungeons2', mod('BlueprintLoader', [script(1), script(2)]), project=2, name='Blueprint Loader', provider='nexus')
+        # the player's own copy of an outdated mod, in the game folder's ~mods
+        for path, data in mod('TrueDPS', [script(7)]).items():
+            (paks / mods.MODS_FOLDER / path).parent.mkdir(parents=True, exist_ok=True)
+            (paks / mods.MODS_FOLDER / path).write_bytes(data)
+        before = sorted((path.relative_to(root), path.read_bytes() if path.is_file() else None) for path in root.rglob('*'))
+        with patch.object(dungeons, 'DUNGEONS_COMPAT', self.folder / 'missing.dll'):
+            mirror, replaced = dungeons.mirror('dungeons2', dungeons.inspect('dungeons2', root))
+        folder = mirror / mods.PAKS / mods.MODS_FOLDER
+        self.assertTrue((folder / 'BlueprintLoader').is_symlink())
+        self.assertFalse((folder / 'ItemStats').exists())
+        self.assertFalse((folder / 'TrueDPS').exists())
+        self.assertIn('~mods', replaced)
+        after = sorted((path.relative_to(root), path.read_bytes() if path.is_file() else None) for path in root.rglob('*'))
+        self.assertEqual(before, after)
+        # the Installed list says why
+        installed, game_folder = mods.installed('dungeons2'), mods.game_folder_mods('dungeons2', root)
+        mods.check('dungeons2', installed, game_folder, root=root)
+        self.assertEqual({mod['name']: mod.get('problem') for mod in installed + game_folder},
+                         {'Blueprint Loader': None, 'Item Stats': mods.OUTDATED, 'True DPS': mods.OUTDATED})
+        # a game whose script objects can't be read leaves every mod in
+        launcher_iostore._cache.clear()
+        (paks / 'global.ucas').write_bytes(b'')
+        with patch.object(dungeons, 'DUNGEONS_COMPAT', self.folder / 'missing.dll'):
+            mirror, _replaced = dungeons.mirror('dungeons2', dungeons.inspect('dungeons2', root))
+        self.assertTrue((mirror / mods.PAKS / mods.MODS_FOLDER / 'ItemStats').is_symlink())
+        self.assertTrue((mirror / mods.PAKS / mods.MODS_FOLDER / 'TrueDPS').exists())
+
     def test_without_mods_the_mirror_is_unchanged(self):
         root = installation(self.folder / 'game')
         with patch.object(dungeons, 'DUNGEONS_COMPAT', self.folder / 'missing.dll'):

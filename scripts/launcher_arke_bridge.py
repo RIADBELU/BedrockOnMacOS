@@ -80,7 +80,7 @@ def redirected(data):
 def prepare(stage, backend, env):
     """Activated only when the app includes the verified bridge payload record."""
     marker = ROOT / 'arke-bridge-debug.json'
-    if backend not in ('fex-vkd3d', 'fex-mullion') or not marker.is_file():
+    if backend not in ('fex-vkd3d', 'fex-mullion', 'fex-d3dmetal') or not marker.is_file():
         return False
     record = json.loads(marker.read_text())
     if record.get('enabled') is not True or env.get('BOM_ARKE_EC_BRIDGE') == '0':

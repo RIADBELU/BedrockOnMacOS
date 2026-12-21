@@ -40,12 +40,12 @@ def detected(prefix, game):
 
 
 def family(backend):
-    return {'fex-vkd3d': 'fex', 'fex-mullion': 'fex', 'dxmt': 'mullion', 'd3dmetal': 'gptk4',
+    return {'fex-vkd3d': 'fex', 'fex-mullion': 'fex', 'dxmt': 'mullion', 'd3dmetal': 'gptk4', 'fex-d3dmetal': 'gptk4',
             'd3dmetal-gptk3': 'gptk3'}.get(backend)
 
 
 def renderer_name(backend):
-    return {'fex-vkd3d': 'VKD3D', 'fex-mullion': 'Mullion', 'dxmt': 'Mullion', 'd3dmetal': 'GPTK 4',
+    return {'fex-vkd3d': 'VKD3D', 'fex-mullion': 'Mullion', 'dxmt': 'Mullion', 'd3dmetal': 'GPTK 4', 'fex-d3dmetal': 'GPTK 4',
             'd3dmetal-gptk3': 'GPTK 3'}.get(backend, backend)
 
 

@@ -38,6 +38,21 @@ class RequirementsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'macOS 15.4'):
                     requirements.require_game_macos('d3dmetal-gptk3')
 
+    def test_the_fex_runtime_starts_at_macos_27(self):
+        import launcher_metalsharp
+        for backend in ('fex-vkd3d', 'fex-mullion'):
+            for version, plays in (('15.7.8', False), ('26.5', False), ('', False), ('27.0', True), ('28.1', True)):
+                with self.subTest(backend=backend, version=version), patch.object(launcher_metalsharp, 'require_supported') as runtime, \
+                        patch.object(requirements.platform, 'mac_ver', return_value=(version, (), '')):
+                    self.assertEqual(requirements.game_macos_supported(backend), plays)
+                    if plays:
+                        requirements.require_game_macos(backend)
+                        runtime.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'FEX runtime requires macOS 27.0 or later. Select Rosetta'):
+                            requirements.require_game_macos(backend)
+                        runtime.assert_not_called()
+
     def test_missing_rosetta_has_install_instructions_without_installing_it(self):
         with patch.object(requirements.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as run:
             with self.assertRaisesRegex(RuntimeError, 'softwareupdate --install-rosetta'):

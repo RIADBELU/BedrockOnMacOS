@@ -41,6 +41,79 @@ class DungeonsTests(unittest.TestCase):
             scope = patch.object(dungeons, name, value)
             scope.start(); self.addCleanup(scope.stop)
 
+    def test_crash_windows_are_turned_off_in_the_games_prefix(self):
+        with patch('prefix_setup.configure_registry') as configure:
+            dungeons.quiet_crash_dialogs(Path('/wine'), Path('/prefix'), {})
+        configure.assert_called_once_with(Path('/wine'), Path('/prefix'), {},
+                                          {r'Software\Wine\WineDbg': {'ShowCrashDialog': 0}}, hive='HKEY_CURRENT_USER')
+
+    def test_the_launch_sets_up_controllers_before_the_prefix_starts_and_applies_them_after(self):
+        import inspect
+        source = inspect.getsource(dungeons.play)
+        self.assertLess(source.index('launcher_controllers.environment('), source.index('prepare_prefix('))
+        self.assertLess(source.index('prepare_prefix('), source.index('launcher_controllers.apply('))
+        self.assertLess(source.index('launcher_controllers.apply('), source.index('start_steam('))
+
+    def test_a_game_counts_as_running_by_any_executable_from_its_own_mirror(self):
+        pattern = None
+
+        def pgrep(command, **_):
+            nonlocal pattern
+            pattern = command[-1]
+            return type('Result', (), {'returncode': 0})()
+        with patch.object(dungeons.subprocess, 'run', side_effect=pgrep):
+            self.assertTrue(dungeons.game_running('legends'))
+        import re
+        for path, matches in ((r'Z:\data\mirror\legends\MinecraftLegends.Windows.exe', True),
+                              ('/data/mirror/dungeons/Dungeons/Binaries/WinGDK/Dungeons-WinGDK-Shipping.exe', False),
+                              ('/data/mirror/legends/notes.txt', False)):
+            self.assertEqual(bool(re.search(pattern, path, re.I)), matches, path)
+        with patch.object(dungeons, 'game_running', side_effect=lambda game: game == 'dungeons2'):
+            self.assertEqual(dungeons.running_games(), ['dungeons2'])
+
+    def test_the_status_poll_checks_only_games_started_from_here_or_with_its_steam(self):
+        import launcher_steam
+        with patch.object(dungeons, 'game_running', return_value=True) as running, \
+                patch.object(launcher_steam, 'session_running', return_value=False):
+            self.assertEqual(dungeons.running_games(launched_only=True), [])
+            running.assert_not_called()
+            dungeons.launched_marker('legends').parent.mkdir(parents=True)
+            dungeons.launched_marker('legends').touch()
+            self.assertEqual(dungeons.running_games(launched_only=True), ['legends'])
+            self.assertEqual(running.call_count, 1)
+        with patch.object(dungeons, 'game_running', side_effect=lambda game: game == 'dungeons'), \
+                patch.object(launcher_steam, 'session_running', return_value=True):
+            self.assertEqual(dungeons.running_games(launched_only=True), ['dungeons'])
+        self.assertTrue(str(dungeons.launched_marker('legends')).startswith(str(self.folder)))
+
+    def test_stop_ends_the_games_prefixes_with_their_own_wineserver(self):
+        for lane in ('rosetta', 'fex'):
+            for profile in ('default', 'other'):
+                prefix = self.folder / 'data/prefixes' / lane / 'dungeons' / profile
+                prefix.mkdir(parents=True)
+                (prefix / 'system.reg').write_text('')
+        (self.folder / 'data/prefixes/rosetta/legends/default').mkdir(parents=True)
+        (self.folder / 'data/prefixes/rosetta/legends/default/system.reg').write_text('')
+        engines = self.folder / 'engines'
+        for engine in (dungeons.ENGINE, 'fex-engine'):
+            (engines / engine / 'bin').mkdir(parents=True)
+            (engines / engine / 'bin/wineserver').write_text('')
+        stopped = []
+        import launcher_metalsharp
+        import launcher_quit
+        with patch.object(dungeons, 'engine_root', side_effect=lambda engine: engines / engine), \
+                patch.object(launcher_metalsharp, 'ENGINE', 'fex-engine'), \
+                patch.object(launcher_quit, 'stop_prefix',
+                             side_effect=lambda prefix, server: stopped.append((prefix.name, server.parent.parent.name))
+                             or prefix.name == 'default'):
+            self.assertEqual(dungeons.stop('dungeons'), ['rosetta/default', 'fex/default'])
+        self.assertEqual(stopped, [('default', dungeons.ENGINE), ('other', dungeons.ENGINE),
+                                   ('default', 'fex-engine'), ('other', 'fex-engine')])
+        # a prefix with a session keeps the quit marker for its launch; one without has none left behind
+        self.assertTrue(launcher_quit.marker(self.folder / 'data/prefixes/rosetta/dungeons/default').is_file())
+        self.assertFalse(launcher_quit.marker(self.folder / 'data/prefixes/rosetta/dungeons/other').is_file())
+        self.assertFalse(launcher_quit.marker(self.folder / 'data/prefixes/rosetta/legends/default').is_file())
+
     def test_locate_finds_the_installation_from_inside_it_and_remembers_it(self):
         root = installation(self.folder / 'Minecraft Dungeons II', 'Microsoft.MinecraftDungeons2', agility=True)
         record = dungeons.locate('dungeons2', root / 'Dungeons/Binaries/Win64')
@@ -119,6 +192,11 @@ class DungeonsTests(unittest.TestCase):
             self.assertEqual(dungeons.resolve_backend('dungeons2', 'metalsharp-fex', 'fex-vkd3d'), 'fex-vkd3d')
             self.assertEqual(dungeons.resolve_backend('dungeons2', 'mcsoda-x64', 'd3dmetal'), 'd3dmetal')
             self.assertEqual(dungeons.resolve_backend('dungeons', 'mcsoda-x64', 'fex-vkd3d'), dungeons.DEFAULT_BACKEND)
+        # Blockintosh Intel: the profile's Intel renderer, else DXVK; never an Apple-silicon one
+        with patch.object(dungeons, 'INTEL', True), patch('launcher_graphics.DEFAULT', 'intel-dxvk'):
+            self.assertEqual(dungeons.resolve_backend('dungeons2', 'blockintosh-wine-7.0-intel', 'intel-vkd3d'),
+                             'intel-vkd3d')
+            self.assertEqual(dungeons.resolve_backend('dungeons', 'blockintosh-wine-7.0-intel', 'd3dmetal'), 'intel-dxvk')
         self.assertEqual(dungeons.lane_of('fex-mullion'), 'fex')
         self.assertEqual(dungeons.lane_of('dxmt'), 'rosetta')
 

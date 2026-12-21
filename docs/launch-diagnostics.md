@@ -105,5 +105,39 @@ Minecraft crash or establish M2 Pro / M4 Pro gameplay compatibility.
 
 Metal presentation diagnostics include `BOM_METAL_WINDOW`: native macOS
 fullscreen, full display coverage, window/layer opacity and drawable dimensions.
-These fields are read on the AppKit main thread and logged only when changed.
+These fields are read on the AppKit main thread and logged only when changed,
+with `BOM_METAL_SURFACE_TRACE=1` in the launch environment (off by default: its
+timer runs on the game's main thread for the whole session).
 They describe configuration, not the compositor’s actual Direct/Composited choice.
+
+## A Windows environment that cannot start (exit 53)
+
+Exit 53 is Wine's `could not load kernel32.dll, status c0000135` (STATUS_DLL_NOT_FOUND)
+seen as an 8-bit status. Besides the home-folder alias above, it follows a setup that
+was stopped partway: `wineboot -u` runs only when the runtime changes, and its marker
+is written only after it succeeds, so a half-updated prefix failed the same way on
+every launch until the player reset the launcher.
+
+`launcher_engine.prepare` now writes `<prefix>/.blockintosh-boot-pending` before
+`wineboot -u` and removes it after the marker. The prefix's Windows files are rebuilt
+when that file is found at the start of a launch, when `dosdevices/c:` no longer leads
+to `drive_c`, when `ntdll.dll`, `kernel32.dll` or `kernelbase.dll` in `system32` is
+present but not a Windows image, or when `wineboot -u` exits 53 with a complete
+runtime. The rebuild stops Wine, backs up the profile's Minecraft data, removes the
+prefix while keeping its worlds, add-ons and skins (`scrub_prefix`, as Reset does), runs
+`wineboot -u` once more and prints `{"type": "self-heal", "what": "wine-prefix-rebuilt"}`.
+Sign-ins are kept: they are not stored in the prefix. The registry, user folders,
+GameInput and the GDK and WinRT modules are checked on every launch, so the next
+launch completes the rebuilt prefix. Play runs a pending update or rebuild as a setup
+step before it writes Xbox credentials into the prefix.
+
+A setup step that times out now ends the prefix's Wine session (`wineserver -k`), and a
+new prefix gets 300 seconds for `wineboot -u` instead of 90. **Settings → App & storage
+→ Repair Windows environment** runs the same rebuild on request (`repair
+--rebuild-windows`). The service refuses to run from an App Translocation path and
+says to move Blockintosh to Applications.
+
+Before a non-zero exit the service prints one line,
+`{"type": "failure", "class": ..., "message": ..., "action": ..., "detail": ...}`
+(`launcher_failure.py`). The launcher's alert shows the plain message for the class
+with one button for the action (FailureAdvice.swift) and Show Details for Activity.

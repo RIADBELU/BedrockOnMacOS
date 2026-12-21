@@ -1,12 +1,11 @@
 import Foundation
 
 enum LauncherRelease {
-    static var isUnifiedAuth: Bool {
+    static var hasUnifiedAuthEngine: Bool {
         Bundle.main.object(forInfoDictionaryKey: "BlockintoshUnifiedAuth") as? Bool == true ||
         ProcessInfo.processInfo.environment["BOM_UNIFIED_AUTH"] == "1"
     }
-    /// A Development app using unified sign-in on the player's normal data folder, as production apps do, instead of a
-    /// source checkout's isolated test folder (scripts/launcher_paths.py).
+    /// A Development app using the broker on the player's normal data folder instead of an isolated test folder.
     static var unifiedAuthSharesData: Bool {
         Bundle.main.object(forInfoDictionaryKey: "BlockintoshUnifiedAuthSharedData") as? Bool == true
     }
@@ -19,7 +18,7 @@ enum LauncherRelease {
     static var channel: String { Bundle.main.object(forInfoDictionaryKey: "BlockintoshReleaseChannel") as? String ?? "development" }
     static var label: String {
         if isFeatureDebug { return version + "-debug · build " + build }
-        return version + "-" + channel + (isDiagnostic ? " · Freeze3 build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") : "") }
+        return version + "-" + channel + (isDiagnostic ? " · Freeze3 build " : " · build ") + build }
     static var backend: URL? { Bundle.main.resourceURL?.appendingPathComponent("backend").standardizedFileURL }
     static var isPackaged: Bool {
         if channel == "beta" || channel == "release" { return true }

@@ -13,7 +13,9 @@ import launcher_gptk_dlss as gptk_dlss
 
 class GPTKDLSSQualityTests(unittest.TestCase):
     def test_quality_defaults_to_what_the_game_asks_and_saves_only_known_modes(self):
-        with patch.object(graphics, 'read_settings', return_value={}):
+        # a profile from before the automatic defaults (test_launcher_defaults covers those), whatever this Mac has saved
+        with patch.object(graphics, 'read_settings', return_value={}), \
+                patch('launcher_defaults.automatic', return_value=False):
             self.assertEqual(gptk_dlss.quality('default'), 'quality')
         with patch.object(graphics, 'read_settings', return_value={'gptkDLSSQuality': 'dlaa'}):
             self.assertEqual(gptk_dlss.quality('default'), 'quality')

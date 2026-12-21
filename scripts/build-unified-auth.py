@@ -204,7 +204,12 @@ def main():
     local_cargo = ROOT / 'artifacts/release-066/toolchain/cargo/bin/cargo'
     parser.add_argument('--cargo', default=shutil.which('cargo') or (str(local_cargo) if local_cargo.is_file() else None))
     parser.add_argument('--test', action='store_true')
+    parser.add_argument('--architecture', choices=('arm64', 'x86_64'), default='arm64',
+                        help='x86_64: Blockintosh Intel\'s, in artifacts/unified-auth-x86_64')
     args = parser.parse_args()
+    global OUTPUT
+    if args.architecture != 'arm64':
+        OUTPUT = OUTPUT.with_name(OUTPUT.name + '-' + args.architecture)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     source = OUTPUT / 'source' if args.build_staged else stage()
     if args.stage_only:
@@ -214,12 +219,14 @@ def main():
         parser.error('Provide --identity for the credential owner, or --ad-hoc for a local experiment.')
     if not args.cargo:
         parser.error('Rust/Cargo is required to build the internal Store engine.')
-    run(['xcrun', 'swiftc', '-module-cache-path', OUTPUT / 'module-cache', '-target', 'arm64-apple-macos' + MINIMUM_MACOS,
+    run(['xcrun', 'swiftc', '-module-cache-path', OUTPUT / 'module-cache', '-target', args.architecture + '-apple-macos' + MINIMUM_MACOS,
          ROOT / 'native/BlockintoshAuth/main.swift', '-o', OUTPUT / 'BlockintoshAuth'])
     run(['/usr/bin/codesign', '--force', '--sign', '-' if args.ad_hoc else args.identity,
          '--identifier', 'dev.blockintosh.auth', OUTPUT / 'BlockintoshAuth'])
     command = [args.cargo, 'test' if args.test else 'build', '--locked', '--manifest-path', source / 'Cargo.toml',
                '-p', 'xodus-cli', '--bin', 'blockintosh-engine']
+    if args.architecture != 'arm64':
+        command += ['--target', args.architecture + '-apple-darwin']
     if not args.test: command.append('--release')
     env = dict(os.environ)
     env['MACOSX_DEPLOYMENT_TARGET'] = MINIMUM_MACOS
@@ -237,7 +244,12 @@ def main():
             break
     # A static OpenSSL for minimumMacOS (scripts/build-static-openssl.py), else the release toolchain's.
     static = json.loads((ROOT / 'sources.lock.json').read_text()).get('openssl_static', {}).get('version')
-    for openssl in ((ROOT / 'artifacts/openssl-static' / static) if static else None, toolchain / 'openssl/openssl@3/3.6.2'):
+    if args.architecture != 'arm64':
+        static = static and static + '-' + args.architecture
+        if not static or not (ROOT / 'artifacts/openssl-static' / static / 'lib/libcrypto.a').is_file():
+            raise SystemExit('Build OpenSSL first: scripts/build-static-openssl.py --architecture ' + args.architecture)
+    for openssl in ((ROOT / 'artifacts/openssl-static' / static) if static else None,
+                    toolchain / 'openssl/openssl@3/3.6.2' if args.architecture == 'arm64' else None):
         if openssl and (openssl / 'lib/libcrypto.a').is_file():
             env.setdefault('OPENSSL_DIR', str(openssl)); env.setdefault('OPENSSL_STATIC', '1')
             break
@@ -245,7 +257,8 @@ def main():
     env['PATH'] = os.pathsep.join([str(Path(args.cargo).parent), str(cmake), env.get('PATH', '')])
     run(command, env=env)
     if args.test: return
-    shutil.copy2(OUTPUT / 'target/release/blockintosh-engine', OUTPUT / 'blockintosh-engine')
+    built = OUTPUT / 'target' / ('' if args.architecture == 'arm64' else args.architecture + '-apple-darwin') / 'release'
+    shutil.copy2(built / 'blockintosh-engine', OUTPUT / 'blockintosh-engine')
     require_system_links(OUTPUT / 'blockintosh-engine')
     run(['/usr/bin/codesign', '--force', '--sign', '-', OUTPUT / 'blockintosh-engine'])
     wrapper = OUTPUT / 'blockintosh-core'
@@ -257,7 +270,7 @@ def main():
     wrapper.chmod(0o755)
     # Production packaging (build-beta-app.py) accepts these binaries only when
     # this record matches them and the staged source still matches the overlay.
-    record = {'minimumMacOS': MINIMUM_MACOS, 'adHoc': bool(args.ad_hoc),
+    record = {'minimumMacOS': MINIMUM_MACOS, 'architecture': args.architecture, 'adHoc': bool(args.ad_hoc),
               'sourceManifestSHA256': hashlib.sha256((source / 'blockintosh-source.json').read_bytes()).hexdigest(),
               'products': {name: hashlib.sha256((OUTPUT / name).read_bytes()).hexdigest() for name in PRODUCTS}}
     (OUTPUT / 'unified-auth-build.json').write_text(json.dumps(record, indent=2) + '\n')

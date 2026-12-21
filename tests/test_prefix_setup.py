@@ -57,7 +57,7 @@ class PrefixSetupTests(unittest.TestCase):
     def test_stalled_import_stops_before_game_launch(self):
         self.registry.write_text('WINE REGISTRY Version 2\n')
         with patch('prefix_setup.subprocess.run', side_effect=subprocess.TimeoutExpired('wine', 60)) as run:
-            with self.assertRaisesRegex(SystemExit, 'timed out before Minecraft'):
+            with self.assertRaisesRegex(SystemExit, 'timed out before the game'):
                 configure_registry('wine', self.prefix, {}, self.entries)
             self.assertEqual(run.call_args.kwargs['timeout'], 60)
         exported = (self.prefix / '.bedrock-setup.reg').read_text(encoding='utf-16')

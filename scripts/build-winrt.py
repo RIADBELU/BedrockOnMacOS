@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from build_patches import apply_build_patch
+import winrt_cache
 
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -38,6 +39,9 @@ compiler = shutil.which("x86_64-w64-mingw32-gcc")
 if not compiler:
     raise SystemExit("MinGW x86_64 compiler is required.")
 def run(command):
+    if command[0] == compiler:
+        # __FILE__ in the committed DLLs (assets/compiled-winrt) without this Mac's folders
+        command = [compiler, f"-fmacro-prefix-map={work}/=", *command[1:]]
     subprocess.run([str(c) for c in command], cwd=work, check=True)
 module = work / "dlls/twinapi.appcore"
 for name in ("shobjidl", "windows.foundation", "windows.security.exchangeactivesyncprovisioning",
@@ -90,6 +94,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING name, IActivationFactory **factor
     *factory = NULL;
     if (!wcscmp(WindowsGetStringRawBuffer(name, NULL), RuntimeClass_Microsoft_Windows_Storage_Pickers_FileOpenPicker))
         return IActivationFactory_QueryInterface(file_open_picker_factory, &IID_IActivationFactory, (void **)factory);
+    if (!wcscmp(WindowsGetStringRawBuffer(name, NULL), RuntimeClass_Microsoft_Windows_Storage_Pickers_FileSavePicker))
+        return IActivationFactory_QueryInterface(app_file_save_picker_factory, &IID_IActivationFactory, (void **)factory);
     if (!wcscmp(WindowsGetStringRawBuffer(name, NULL), file_save_picker_class_name))
         return IActivationFactory_QueryInterface(file_save_picker_factory, &IID_IActivationFactory, (void **)factory);
     if (!wcscmp(WindowsGetStringRawBuffer(name, NULL), RuntimeClass_Windows_Storage_StorageFile))
@@ -115,4 +121,8 @@ run([compiler, '-municode', '-O2', '-I', generated, '-I', work / 'include', '-I'
 run([compiler, '-municode', '-O2', '-I', generated, '-I', work / 'include', '-I', headers,
      ROOT / 'tests/save_picker_probe.c', '-L', generated, '-lcombase', '-lole32', '-luuid',
      '-o', work / 'save_picker_probe.exe'])
+run([compiler, '-municode', '-O2', '-I', generated, '-I', work / 'include', '-I', headers,
+     ROOT / 'tests/app_save_picker_probe.c', '-L', generated, '-lcombase', '-lole32', '-luuid',
+     '-o', work / 'app_save_picker_probe.exe'])
+winrt_cache.write_record(work)
 print(work / "twinapi.appcore.dll")

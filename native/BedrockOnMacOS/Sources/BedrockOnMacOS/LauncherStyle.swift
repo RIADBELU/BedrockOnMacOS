@@ -135,7 +135,8 @@ struct LauncherButtonStyle: ButtonStyle {
     var fillWidth = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         if LauncherLook.classic {
             configuration.label
                 .font(.system(size: 11, weight: .semibold))
@@ -165,7 +166,8 @@ struct LauncherButtonStyle: ButtonStyle {
 struct LauncherIconButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         if LauncherLook.classic {
             configuration.label
                 .font(.system(size: 16, weight: .bold))
@@ -194,20 +196,33 @@ struct LauncherIconButtonStyle: ButtonStyle {
     }
 }
 
+/// The pointing hand over something clickable while it is enabled, so buttons and tabs read as clickable.
+private struct LauncherPointer: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    func body(content: Content) -> some View { content.pointerStyle(enabled ? .link : nil) }
+}
+
+extension View {
+    func launcherPointer() -> some View { modifier(LauncherPointer()) }
+}
+
 /// The launcher's primary button: a green block with a lighter top edge and a darker bottom edge.
 struct MintButtonStyle: ButtonStyle {
     var fillWidth = false
+    /// The Stop button while a game runs: red in both looks, whatever the theme
+    var stop = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         if LauncherLook.classic {
             configuration.label
                 .font(.system(size: 11, weight: .heavy))
-                .foregroundStyle(LauncherTheme.onAccent)
+                .foregroundStyle(stop ? Color.white : LauncherTheme.onAccent)
                 .padding(.horizontal, 20).padding(.vertical, 9)
                 .frame(maxWidth: fillWidth ? .infinity : nil)
-                .background(LauncherTheme.mint.opacity(hovered ? 1 : 0.95), in: Capsule())
+                .background((stop ? LauncherAccent.red.face : LauncherTheme.mint).opacity(hovered ? 1 : 0.95), in: Capsule())
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
                 .opacity(enabled ? 1 : 0.42)
                 .onHover { hovered = $0 }
@@ -218,8 +233,8 @@ struct MintButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.6))
             .padding(.horizontal, 20).padding(.vertical, 9)
             .frame(maxWidth: fillWidth ? .infinity : nil)
-            .background { if !LauncherGlass.on { BlockBevel(pressed: configuration.isPressed, hovered: hovered, enabled: enabled, bevel: 2) } }
-            .launcherGlass(cornerRadius: 20, tint: enabled ? LauncherTheme.green.opacity(0.85) : nil, interactive: enabled)
+            .background { if !LauncherGlass.on { BlockBevel(pressed: configuration.isPressed, hovered: hovered, enabled: enabled, bevel: 2, accent: stop ? .red : nil) } }
+            .launcherGlass(cornerRadius: 20, tint: enabled ? (stop ? LauncherAccent.red.face : LauncherTheme.green).opacity(0.85) : nil, interactive: enabled)
             .offset(y: configuration.isPressed && !LauncherGlass.on ? 1 : 0)
             .onHover { hovered = $0 }
         }
@@ -263,12 +278,15 @@ struct BlockBevel: View {
     var hovered = false
     var enabled = true
     var bevel: CGFloat = 3
+    /// A fixed colour instead of the theme's (the red Stop button), else the chosen theme accent
+    var accent: LauncherAccent? = nil
     /// the pixel step cut from each corner: larger on the big Play-size blocks
     private var corner: CGFloat { bevel >= 4 ? 3 : 2 }
     var body: some View {
-        let face = !enabled ? LauncherTheme.button : pressed ? LauncherTheme.greenDark : hovered ? LauncherTheme.greenLight : LauncherTheme.green
+        let dark = accent?.dark ?? LauncherTheme.greenDark
+        let face = !enabled ? LauncherTheme.button : pressed ? dark : hovered ? (accent?.light ?? LauncherTheme.greenLight) : (accent?.face ?? LauncherTheme.green)
         ZStack(alignment: .top) {
-            Rectangle().fill(enabled ? LauncherTheme.greenDark : Color.black.opacity(0.35))
+            Rectangle().fill(enabled ? dark : Color.black.opacity(0.35))
             Rectangle().fill(face).padding(.bottom, pressed ? bevel / 2 : bevel)
             Rectangle().fill(Color.white.opacity(enabled ? (pressed ? 0.08 : 0.22) : 0.08)).frame(height: bevel / 1.5)
         }
@@ -281,7 +299,8 @@ struct RailButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         configuration.label
             .brightness(hovered && enabled ? 0.1 : 0)
             .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.93 : hovered ? 1.06 : 1)
@@ -295,7 +314,8 @@ struct RailButtonStyle: ButtonStyle {
 // Disabled capability cards still need readable explanations. The lock and
 // disabled accessibility state convey availability without dimming the copy.
 struct LauncherCapabilityButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
@@ -431,6 +451,8 @@ struct LauncherPageShell<Actions: View, Content: View>: View {
     var artwork: LauncherAsset? = nil
     var titleLines = 1
     var scrollResetID: String? = nil
+    /// Says why controls are locked while the game runs or an operation does (LauncherLockBanner)
+    var lockBanner = true
     @ViewBuilder var actions: Actions
     @ViewBuilder var content: Content
     var body: some View {
@@ -456,6 +478,7 @@ struct LauncherPageShell<Actions: View, Content: View>: View {
                                 .modifier(ClassicArtworkFrame())
                         } else { header }
                     }.padding(.top, LauncherLook.radius(30, 24)).launcherEntrance(delay: 0)
+                    if lockBanner { LauncherLockBanner() }
                     content.padding(.top, LauncherLook.classic ? (artwork == nil ? 38 : 24) : 22).launcherEntrance(delay: 0.07)
                 }.padding(.horizontal, LauncherLook.radius(40, 32)).padding(.bottom, 24)
             }.scrollIndicators(.hidden)
@@ -547,13 +570,19 @@ struct LauncherToggle: View {
     let title: String
     var detail: String? = nil
     @Binding var isOn: Bool
+    /// A longer explanation behind "More about this" (LauncherMore)
+    var more: String? = nil
+    @Environment(\.isEnabled) private var enabled
     var body: some View {
         HStack(alignment: .center, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                if let detail { LauncherNote(detail) }
+                Group {
+                    Text(title).font(.system(size: 12, weight: .semibold))
+                    if let detail { LauncherNote(detail) }
+                }.accessibilityHidden(true)
+                if let more { LauncherMore(title: title, text: more) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityHidden(true)
+                .opacity(enabled ? 1 : 0.5)
             Toggle(title, isOn: $isOn)
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                 .fixedSize()
@@ -595,7 +624,8 @@ struct LauncherRowButtonStyle: ButtonStyle {
     var destructive = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 11, weight: .medium))
             .foregroundStyle(destructive ? LauncherTheme.sand : LauncherTheme.mint)
             .padding(.vertical, 9).padding(.horizontal, 10)
@@ -704,6 +734,29 @@ struct LauncherNote: View {
     var body: some View { Text(text).font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).fixedSize(horizontal: false, vertical: true).lineSpacing(3) }
 }
 
+/// "ⓘ More about this" under a setting's short note: its longer explanation (what it needs, when it applies, what to try
+/// when it doesn't work) in a popover, so the note itself can stay one or two sentences. Paragraphs are split on blank lines.
+struct LauncherMore: View {
+    let title: String
+    let text: String
+    @State private var shown = false
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Label("More about this", systemImage: "info.circle").font(.system(size: 10, weight: .medium))
+        }
+        .buttonStyle(.plain).foregroundStyle(LauncherTheme.mint).launcherPointer()
+        .accessibilityLabel("More about " + title)
+        .popover(isPresented: $shown, arrowEdge: .trailing) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title).font(.system(size: 13, weight: .bold))
+                ForEach(Array(text.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, paragraph in
+                    Text(paragraph).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+                }
+            }.padding(16).frame(width: 360, alignment: .leading).textSelection(.enabled)
+        }
+    }
+}
+
 struct LauncherEmpty: View {
     let title: String
     let message: String
@@ -784,7 +837,7 @@ struct LauncherChoice: View {
                             in: RoundedRectangle(cornerRadius: LauncherLook.radius(LauncherLook.capsule, LauncherGlass.radius(3, glass: 16)), style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: LauncherLook.radius(LauncherLook.capsule, LauncherGlass.radius(3, glass: 16)), style: .continuous)
                     .strokeBorder(Color.black.opacity(selected && !LauncherGlass.on && !LauncherLook.classic ? 0.4 : 0), lineWidth: 1))
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).launcherPointer().accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -821,4 +874,32 @@ extension View {
     func launcherEntrance(delay: Double = 0) -> some View { modifier(LauncherEntrance(delay: delay)) }
     func launcherTransition() -> some View { modifier(LauncherContentTransition()) }
     func launcherAnimation<Value: Equatable>(value: Value) -> some View { modifier(LauncherContentAnimation(value: value)) }
+}
+
+/// A panel over the whole window (its rails and header too), dimming everything behind it: a page declares it with
+/// launcherWindowModal and LauncherView draws it, so it isn't confined to the page's own frame.
+struct LauncherWindowModalKey: PreferenceKey {
+    struct Modal: Equatable {
+        let id: String
+        let view: AnyView
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    }
+    static var defaultValue: Modal? = nil
+    static func reduce(value: inout Modal?, nextValue: () -> Modal?) { value = value ?? nextValue() }
+}
+
+extension View {
+    func launcherWindowModal<Content: View>(_ id: String, isPresented: Bool, @ViewBuilder content: () -> Content) -> some View {
+        preference(key: LauncherWindowModalKey.self,
+                   value: isPresented ? LauncherWindowModalKey.Modal(id: id, view: AnyView(content())) : nil)
+    }
+
+    /// Draws the window modal a page below declares (LauncherView)
+    func launcherWindowModalHost() -> some View {
+        overlayPreferenceValue(LauncherWindowModalKey.self) { modal in
+            ZStack {
+                if let modal { modal.view.transition(.opacity) }
+            }.animation(.easeOut(duration: 0.16), value: modal?.id)
+        }
+    }
 }

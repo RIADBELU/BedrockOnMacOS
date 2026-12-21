@@ -105,7 +105,8 @@ def _authorization(profile):
     if not launcher_auth.enabled():
         raise RuntimeError('Downloading Dungeons needs unified Microsoft sign-in, which this build of Blockintosh '
                            'doesn\'t use. Locate an installation instead.')
-    result = launcher_auth.windows_title_tokens(identifier, [LICENSING])
+    result = launcher_auth.windows_title_tokens(identifier, [LICENSING],
+                                                store_scope=accounts.store_scope(profile))
     token = (result.get('secretXsts') or {}).get(LICENSING) or {}
     claims = ((token.get('DisplayClaims') or {}).get('xui') or [{}])[0]
     if not token.get('Token') or not claims.get('uhs'):
@@ -178,7 +179,8 @@ def licence_end(game, profile, now=None):
     if not identifier:
         return None
     try:
-        token = launcher_auth.license_token(identifier, product, [product])
+        token = launcher_auth.license_token(identifier, product, [product],
+                                            store_scope=accounts.store_scope(profile))
     except (RuntimeError, OSError, KeyError, ValueError):
         return None
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -310,9 +312,12 @@ def download(game, profile, method, folder=None, *, connections=8):
           (found['passes'][0] if method == 'gamepass' else 'your Microsoft Store purchase') + ' to ' + str(destination)
           + '.', flush=True)
     failures = []
+    import launcher_auth
 
     def observe(line):
-        if 'not entitled to this content' in line:
+        if launcher_auth.DEVICE_GROUP_MARKER in line:
+            failures.append('devices')
+        elif 'not entitled to this content' in line:
             failures.append('entitlement')
         elif 'not enough free disk space on ' in line:
             failures.append('space')
@@ -324,6 +329,8 @@ def download(game, profile, method, folder=None, *, connections=8):
     if 'space' in failures:
         raise RuntimeError('There isn\'t enough free space for ' + name + ' in ' + str(destination) + ' (it needs about '
                            + format_size(found['size']) + '). Choose Download again and pick another folder, or free some space there to resume.')
+    if 'devices' in failures:
+        raise RuntimeError(launcher_auth.DEVICE_GROUP_FULL)
     if 'entitlement' in failures:
         raise RuntimeError('Microsoft didn\'t give this account a licence for ' + name + '. ' +
                            ('Check that your Game Pass membership is active.' if method == 'gamepass' else
@@ -379,10 +386,11 @@ class StoreBroker:
     """
     INTERVAL = 0.1
 
-    def __init__(self, game, identifier, folder, emit=print, mint=None):
+    def __init__(self, game, identifier, folder, emit=print, mint=None, store_scope=None):
         import threading
         self.parent = PRODUCTS[game]
         self.identifier, self.folder, self.emit = identifier, Path(folder), emit
+        self.store_scope = store_scope
         self._mint = mint
         self._stop = threading.Event()
         self._thread = None
@@ -394,7 +402,8 @@ class StoreBroker:
         if self._mint:
             return self._mint(products, custom)
         import launcher_auth
-        return launcher_auth.license_token(self.identifier, self.parent, products, custom)
+        return launcher_auth.license_token(self.identifier, self.parent, products, custom,
+                                           store_scope=self.store_scope)
 
     @staticmethod
     def _write(path, text):
@@ -460,7 +469,8 @@ def store_broker(game, profile, record, env):
     if record.get('steam') or not record.get('gdk') or game not in PRODUCTS or not identifier or not launcher_auth.enabled():
         return None
     broker = StoreBroker(game, identifier, DATA / 'dungeons' / 'store-broker' / game,
-                         emit=lambda message: print(message, flush=True)).start()
+                         emit=lambda message: print(message, flush=True),
+                         store_scope=accounts.store_scope(profile)).start()
     env.update(broker.environment())
     return broker
 

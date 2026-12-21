@@ -7,7 +7,7 @@ import SwiftUI
 /// Builds without an appcast configured (SUFeedURL) keep the flow dormant
 /// instead of starting an updater Sparkle would immediately fail to use.
 @MainActor
-final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver {
+final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterDelegate {
     enum Stage {
         case idle
         case checking(cancel: () -> Void)
@@ -19,22 +19,128 @@ final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver {
     }
 
     static let shared = LauncherUpdater()
+    /// General settings → Install updates automatically. On by default.
+    static let automaticKey = "automaticallyInstallUpdates"
     @Published private(set) var stage: Stage = .idle
-    @Published private(set) var canCheck = false
+    @Published private(set) var sparkleCanCheck = false
+    /// Check for Updates also works while a silently downloaded update waits: it installs that one.
+    var canCheck: Bool { sparkleCanCheck || pendingInstall != nil }
+    /// Download new versions without asking, and install them once nothing is running (or at quit).
+    @Published var automaticUpdates: Bool {
+        didSet {
+            guard automaticUpdates != oldValue else { return }
+            UserDefaults.standard.set(automaticUpdates, forKey: Self.automaticKey)
+            updater?.automaticallyDownloadsUpdates = automaticUpdates
+            if automaticUpdates { probe() }
+        }
+    }
+    /// The version Sparkle downloaded in the background and will install, now when idle or else at quit.
+    @Published private(set) var downloadedVersion: String?
+    /// Sparkle's handler that installs the downloaded update and relaunches, without any window.
+    private var pendingInstall: (() -> Void)?
+    /// True while nothing would be lost by quitting: no game, launch, sign-in or download. Set by the
+    /// app delegate once the launcher's models exist; until then an automatic install waits for quit.
+    var isIdle: () -> Bool = { false }
+    private var resignObserver: NSObjectProtocol?
+    private var idleTimer: Timer?
     /// Release notes in the launcher's own news shape, published beside the archive.
     @Published private(set) var notes: NewsArticle?
+    /// The newer version a silent look at the appcast found, for the notification bell. Nothing is shown or
+    /// downloaded for it: the player starts the update from the notifications panel (or Check for Updates).
+    @Published private(set) var availableVersion: String?
     private var updater: SPUUpdater?
     private var observation: AnyCancellable?
+    private var probeTimer: Timer?
+    /// How often an open launcher looks again.
+    private static let probeInterval: TimeInterval = 4 * 60 * 60
     private var afterSheetDismissal: (() -> Void)?
     private var dismissalTask: Task<Void, Never>?
 
     private override init() {
+        UserDefaults.standard.register(defaults: [Self.automaticKey: true])
+        automaticUpdates = UserDefaults.standard.bool(forKey: Self.automaticKey)
         super.init()
-        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
-        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: nil)
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else {
+            // A build without an appcast can still show the bell and the panel's row: BOM_PREVIEW_UPDATE=<version>.
+            availableVersion = ProcessInfo.processInfo.environment["BOM_PREVIEW_UPDATE"].flatMap { $0.isEmpty ? nil : $0 }
+            return
+        }
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         do { try updater.start() } catch { return }
         self.updater = updater
-        observation = updater.publisher(for: \.canCheckForUpdates).assign(to: \.canCheck, on: self)
+        // Needs SUAllowsAutomaticUpdates in Info.plist (build_updater.py); Sparkle ignores it otherwise.
+        updater.automaticallyDownloadsUpdates = automaticUpdates
+        observation = updater.publisher(for: \.canCheckForUpdates).sink { [weak self] canCheck in
+            guard let self else { return }
+            let first = !self.sparkleCanCheck && canCheck && self.probeTimer == nil
+            self.sparkleCanCheck = canCheck
+            if first { self.startProbing() }
+        }
+        // Switching to another app (say, the game) is a good moment: the relaunch goes unnoticed.
+        resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.installWhenIdle() }
+        }
+    }
+
+    /// Look at the appcast without any window: at launch, then every few hours while the launcher is open.
+    private func startProbing() {
+        probe()
+        probeTimer = Timer.scheduledTimer(withTimeInterval: Self.probeInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.probe() }
+        }
+    }
+
+    private func probe() {
+        guard let updater, updater.canCheckForUpdates, !updater.sessionInProgress, !isPresented else { return }
+        if automaticUpdates && updater.automaticallyDownloadsUpdates {
+            // Sparkle's automatic driver: downloads silently, then asks willInstallUpdateOnQuit below.
+            updater.checkForUpdatesInBackground()
+        } else {
+            updater.checkForUpdateInformation()
+        }
+    }
+
+    /// Install the downloaded update now if that interrupts nothing: no game or task running, no update
+    /// sheet open and the launcher not in front. Otherwise Sparkle installs it when the launcher quits.
+    private func installWhenIdle() {
+        guard let install = pendingInstall, automaticUpdates, !isPresented, !NSApp.isActive, isIdle() else { return }
+        installPending(install)
+    }
+
+    private func installPending(_ install: () -> Void) {
+        idleTimer?.invalidate()
+        idleTimer = nil
+        isInstalling = true
+        install()
+    }
+
+    // MARK: - SPUUpdaterDelegate
+
+    nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let version = item.displayVersionString
+        Task { @MainActor in self.availableVersion = version }
+    }
+
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        Task { @MainActor in self.availableVersion = nil }
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                             immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        let version = item.displayVersionString
+        MainActor.assumeIsolated {
+            downloadedVersion = version
+            pendingInstall = immediateInstallHandler
+            // A game may be running now; look again every few minutes, and whenever the launcher loses focus.
+            idleTimer?.invalidate()
+            idleTimer = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.installWhenIdle() }
+            }
+            installWhenIdle()
+        }
+        // Keep the handler: Sparkle holds this update (and still installs it at quit).
+        return true
     }
 
     var isPresented: Bool { if case .idle = stage { false } else { true } }
@@ -42,7 +148,14 @@ final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver {
     /// Set once Sparkle starts installing, so the quit it sends is allowed through.
     @Published private(set) var isInstalling = false
 
-    func check() { updater?.checkForUpdates() }
+    func check() {
+        if let install = pendingInstall {
+            // Already downloaded: install it and restart, like the sheet's Install button.
+            installPending(install)
+            return
+        }
+        updater?.checkForUpdates()
+    }
 
     private func finish() {
         dismissalTask?.cancel()
@@ -110,7 +223,8 @@ final class LauncherUpdater: NSObject, ObservableObject, SPUUserDriver {
     // MARK: - SPUUserDriver
 
     func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
-        // Automatic checks stay off unless the Info.plist asks for them.
+        // Sparkle's scheduled checks stay off: the launcher probes the appcast itself (startProbing),
+        // and downloads automatically per General settings → Install updates automatically.
         reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
     }
 

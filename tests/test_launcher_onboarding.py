@@ -23,7 +23,8 @@ class OnboardingTests(unittest.TestCase):
         self.xodus = self.folder / 'xodus'
         self.xodus.write_bytes(b'BOM_XODUS_PROFILE')
         for target, value in [('store_scope', 'default'), ('store_status', {'saved': True, 'available': True}),
-                              ('scope_environment', {'scope': 'default'})]:
+                              ('scope_environment', {'scope': 'default'}), ('resolve', None),
+                              ('metadata', {})]:
             mock = patch.object(onboarding.accounts, target, return_value=value)
             mock.start(); self.addCleanup(mock.stop)
         mock = patch.object(onboarding, 'require_rosetta')
@@ -49,6 +50,40 @@ class OnboardingTests(unittest.TestCase):
         run.assert_called_once_with([str(self.xodus), 'login'], env={'scope': 'default'},
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def test_unified_mode_signs_in_once_and_assigns_the_combined_account(self):
+        import launcher_auth
+        with patch.object(launcher_auth, 'enabled', return_value=True), \
+                patch.object(launcher_auth, 'unified_sign_in_enabled', return_value=True), \
+                patch.object(launcher_auth, 'core_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'engine_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'helper_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'add_account', return_value='combined-id') as add, \
+                patch.object(onboarding.accounts, 'assign') as assign, \
+                patch.object(onboarding.accounts, 'assign_store_scope') as assign_store, \
+                patch.object(onboarding, 'snapshot', return_value={'store': {'saved': True}}):
+            result = onboarding.sign_in('default', 'default', self.xodus)
+        self.assertTrue(result['store']['saved'])
+        add.assert_called_once()
+        self.assertIsNone(add.call_args.kwargs['replace'])
+        assign.assert_called_once_with('default', 'combined-id')
+        assign_store.assert_called_once_with('default', 'combined-id')
+
+    def test_separate_mode_signs_in_to_store_without_adding_an_xbox_account(self):
+        import launcher_auth
+        with patch.object(launcher_auth, 'enabled', return_value=True), \
+                patch.object(launcher_auth, 'unified_sign_in_enabled', return_value=False), \
+                patch.object(launcher_auth, 'core_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'engine_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'helper_path', return_value=self.xodus), \
+                patch.object(launcher_auth, 'sign_in_store_only') as store_login, \
+                patch.object(launcher_auth, 'add_account') as add, \
+                patch.object(onboarding.accounts, 'assign_store_scope', return_value='default') as assign_store, \
+                patch.object(onboarding, 'snapshot', return_value={'store': {'saved': True}}):
+            onboarding.sign_in('default', 'default', self.xodus)
+        assign_store.assert_called_once_with('default', 'default')
+        store_login.assert_called_once_with('default')
+        add.assert_not_called()
+
     def test_successful_exit_without_saved_credentials_does_not_complete(self):
         for store, message in [({'saved': False, 'available': True}, 'not complete'),
                                ({'saved': False, 'available': False}, 'could not be checked')]:
@@ -66,7 +101,7 @@ class OnboardingTests(unittest.TestCase):
         with patch.object(onboarding.subprocess, 'run') as run:
             with self.assertRaisesRegex(RuntimeError, 'account changed'):
                 onboarding.sign_in('default', 'other', self.xodus)
-            with self.assertRaisesRegex(RuntimeError, 'Xodus is missing'):
+            with self.assertRaisesRegex(RuntimeError, 'Microsoft sign-in components are missing'):
                 onboarding.sign_in('default', 'default', self.folder / 'missing')
         run.assert_not_called()
 

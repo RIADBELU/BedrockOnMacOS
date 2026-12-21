@@ -2,6 +2,9 @@ name: Release
 
 # Builds Blockintosh.app from this commit, signs it with the Developer ID identity, notarizes and staples it,
 # Sparkle-signs the zip, makes deltas from the latest published releases and writes the appcast item.
+# Each app also goes on a signed, notarized disk image (scripts/build-dmg.py), which is what players download.
+# Blockintosh Intel.app (x86_64, for Intel Macs; scripts/build-intel-app.py) is built, signed and notarized beside it,
+# in the same release, with its own feed (updates/appcast-intel.xml).
 #
 # Pushing the tag release.json makes (v<version>-<channel>.<build>, on a commit of main) publishes: it creates the
 # release on multision/blockintosh-releases and pushes the appcast, so players get it.
@@ -98,7 +101,7 @@ jobs:
           xcodebuild -showsdks | grep -i macos
           xcrun --sdk "$SDK" --show-sdk-path
           swift --version
-          brew install mingw-w64 protobuf
+          brew install mingw-w64 protobuf ninja
           rustup toolchain install stable --profile minimal
           cargo +stable --version
           df -h "$GITHUB_WORKSPACE"
@@ -136,13 +139,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/wine
-          read -r repo tag arm x64 < <(python3 -c "
+          read -r repo tag arm x64 intel_tag intel < <(python3 -c "
           import json; l = json.load(open('sources.lock.json'))
-          a, x = l['blockintosh_wine_release'], l['blockintosh_wine_release_x86_64']
-          assert a['repository'] == x['repository'] and a['tag'] == x['tag']
-          print(a['repository'], a['tag'], a['asset'], x['asset'])")
+          a, x, i = l['blockintosh_wine_release'], l['blockintosh_wine_release_x86_64'], l['blockintosh_wine_release_intel']
+          assert a['repository'] == x['repository'] == i['repository'] and a['tag'] == x['tag']
+          print(a['repository'], a['tag'], a['asset'], x['asset'], i['tag'], i['asset'])")
           GH_TOKEN="$WINE_TOKEN" gh release download "$tag" -R "$repo" -p "$arm" -p "$x64" -D work/wine
-          ls -l work/wine
+          # Blockintosh Intel's runtime, from its own release (it can stay on an earlier Blockintosh Wine) and kept
+          # apart: the app build frees work/wine
+          GH_TOKEN="$WINE_TOKEN" gh release download "$intel_tag" -R "$repo" -p "$intel" -D work/wine-intel
+          ls -l work/wine work/wine-intel
 
       - name: Stage inputs from the published app
         run: |
@@ -214,10 +220,26 @@ jobs:
         # Packaging takes it only if it matches WineGDK's pin and every patch in patches/gdk.
         run: python3 -B scripts/gdk_cache.py install
 
+      - name: WinRT DLLs
+        # Prebuilt for the same reason; every Minecraft launch installs them. Both apps package these, not the
+        # published app's, and only if they match WineGDK's pin, patches/winegdk and native/winrt.
+        run: python3 -B scripts/winrt_cache.py install
+
       - name: Windows 10 Edition (UWP) DLLs
         # Prebuilt like the GDK runtime (scripts/build-uwp-overlay.py needs Blockintosh Wine's source tree); packaging
         # takes them only if they match every patch in patches/uwp. Players turn the experiment on in Settings.
         run: python3 -B scripts/uwp_cache.py install
+
+      - name: Java for the shader agent
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Java Edition's WineMetalGL
+        # WineMetalGL at its pin, with the glue that puts Minecraft: Java Edition on it. Packaging requires it: an app
+        # without it would play Java Edition on Apple's OpenGL.
+        run: python3 -B scripts/build-winemetalgl-java.py
 
       - name: Build the app
         env:
@@ -274,6 +296,88 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent build/Blockintosh.app "publish/$STEM.zip"
           (cd publish && shasum -a 256 "$STEM.zip" > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
+      - name: Build Blockintosh Intel
+        # The same launcher for Intel Macs: Swift, Python (python.org's, pinned), unified sign-in and the DLL injector
+        # built for x86_64, on Blockintosh Wine Intel (DXVK and VKD3D-Proton). The GDK threading delegate
+        # comes from the published app, as Blockintosh.app's does.
+        env:
+          SDK: ${{ inputs.sdk || 'macosx' }}
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-apple-darwin
+          python3 -B scripts/build-static-openssl.py --architecture x86_64
+          python3 -B scripts/build-unified-auth.py --architecture x86_64 --stage-only
+          python3 -B scripts/build-unified-auth.py --architecture x86_64 --build-staged --ad-hoc
+          cat artifacts/unified-auth-x86_64/unified-auth-build.json
+          read -r url asset < <(python3 -c "
+          import json; p = json.load(open('sources.lock.json'))['launcher_python_x86_64']; print(p['url'], p['archive'])")
+          curl -fsSL "$url" -o "artifacts/$asset"
+          python3 -B scripts/prepare-launcher-auth.py --architecture x86_64
+          python3 -B scripts/install-metalsharp.py --arch intel --archive "work/wine-intel/$(python3 -c "
+          import json; print(json.load(open('sources.lock.json'))['blockintosh_wine_release_intel']['asset'])")"
+          python3 -B scripts/build-intel-app.py --output "work/build-intel/Blockintosh Intel.app" \
+            --base-app "work/previous/base-$BASE_BUILD/Blockintosh.app" --scratch work/scratch-intel \
+            --sdk "$SDK" --icon-cache assets/compiled-icon-cache
+          minimum="$(plutil -extract minimumMacOS raw release.json)"
+          test "$(plutil -extract LSMinimumSystemVersion raw "work/build-intel/Blockintosh Intel.app/Contents/Info.plist")" = "$minimum"
+          python3 -B scripts/check_minimum_macos.py "work/build-intel/Blockintosh Intel.app"
+          rm -rf work/scratch-intel work/wine-intel artifacts/unified-auth-x86_64/target
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Sign, notarize and staple Blockintosh Intel
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app="work/build-intel/Blockintosh Intel.app"
+          python3 -I scripts/sign_release_app.py "$app" --identity "$IDENTITY" --team "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
+          stem="$(python3 -c "import sys; sys.path.insert(0, 'scripts'); from release_publish import intel_stem; print(intel_stem('$STEM'))")"
+          echo "INTEL_STEM=$stem" >> "$GITHUB_ENV"
+          ditto -c -k --sequesterRsrc --keepParent "$app" work/submit-intel.zip
+          xcrun notarytool submit work/submit-intel.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --timeout 3h --output-format json | tee work/result-intel.json
+          rm work/submit-intel.zip
+          id="$(plutil -extract id raw work/result-intel.json)"
+          xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" work/publish/notary-log-intel.json || true
+          test "$(plutil -extract status raw work/result-intel.json)" = Accepted
+          for i in 1 2 3 4 5 6; do xcrun stapler staple "$app" && break; [ "$i" = 6 ] && exit 1; sleep 30; done
+          xcrun stapler validate "$app"
+          spctl -a -vv --type exec "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "work/publish/$stem.zip"
+          (cd work/publish && shasum -a 256 "$stem.zip" >> SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Disk images
+        # What players download and install from: each notarized app on a disk image that opens on a
+        # drag-to-Applications window (scripts/build-dmg.py). The image is signed, notarized and stapled in its own
+        # right, so Gatekeeper accepts it offline. The zips stay as Sparkle's update payloads.
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/dmg-venv"
+          "$RUNNER_TEMP/dmg-venv/bin/pip" install --quiet --require-hashes -r scripts/dmg-requirements.txt
+          for pair in "work/build/Blockintosh.app:$STEM" "work/build-intel/Blockintosh Intel.app:$INTEL_STEM"; do
+            app="${pair%%:*}"; dmg="work/publish/${pair##*:}.dmg"
+            "$RUNNER_TEMP/dmg-venv/bin/python" -B scripts/build-dmg.py "$app" --output "$dmg"
+            codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$dmg"
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --wait --timeout 3h --output-format json | tee work/result-dmg.json
+            test "$(plutil -extract status raw work/result-dmg.json)" = Accepted
+            for i in 1 2 3 4 5 6; do xcrun stapler staple "$dmg" && break; [ "$i" = 6 ] && exit 1; sleep 30; done
+            xcrun stapler validate "$dmg"
+            spctl -a -vv -t open --context context:primary-signature "$dmg"
+            (cd work/publish && shasum -a 256 "$(basename "$dmg")" >> SHA256SUMS.txt)
+          done
+          rm -f work/result-dmg.json
+          cat work/publish/SHA256SUMS.txt
+
       - name: Sparkle deltas
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
@@ -305,6 +409,9 @@ jobs:
           git clone --depth 1 "https://github.com/$RELEASES_REPO.git" work/releases
           "$PY" -B scripts/release_publish.py --zip "work/publish/$STEM.zip" --app work/build/Blockintosh.app \
             --deltas work/publish/deltas.xml --releases work/releases --out work/out --ed-key-file "$RUNNER_TEMP/sparkle.key"
+          "$PY" -B scripts/release_publish.py --intel --zip "work/publish/$INTEL_STEM.zip" \
+            --app "work/build-intel/Blockintosh Intel.app" --releases work/releases --out work/out \
+            --ed-key-file "$RUNNER_TEMP/sparkle.key"
           git -C work/releases status --short
           git -C work/releases diff -- updates/appcast.xml | head -40
 
@@ -314,7 +421,7 @@ jobs:
           set -euo pipefail
           draft="staged-$TAG"
           gh release delete "$draft" -R "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          cp work/out/appcast.xml work/out/release-body.md work/publish/
+          cp work/out/appcast.xml work/out/appcast-intel.xml work/out/release-body.md work/publish/
           gh release create "$draft" --draft -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Staged: $TITLE" --notes-file work/out/release-body.md work/publish/*
           echo "Staged on the draft release $draft of $GITHUB_REPOSITORY; nothing was published." >> "$GITHUB_STEP_SUMMARY"
@@ -329,7 +436,7 @@ jobs:
           flags=(); [ "$channel" = release ] || flags+=(--prerelease)
           # Assets first, checked after upload; the feed changes only once they are downloadable.
           gh release create "$TAG" -R "$RELEASES_REPO" "${flags[@]}" --title "$TITLE" \
-            --notes-file work/out/release-body.md work/publish/*.zip work/publish/*.delta work/publish/SHA256SUMS.txt
+            --notes-file work/out/release-body.md work/publish/*.dmg work/publish/*.zip work/publish/*.delta work/publish/SHA256SUMS.txt
           mkdir -p work/check
           gh release download "$TAG" -R "$RELEASES_REPO" -D work/check
           (cd work/check && shasum -a 256 -c SHA256SUMS.txt)

@@ -237,6 +237,15 @@ _ACHIEVEMENTS_FIELDS = (
     "achievements_uhs",
     "achievements_expiry",
 )
+
+_EVENT_TICKET_KINDS = ("device", "user")
+_EVENT_TICKET_FIELDS = tuple(
+    f"event_{kind}_{field}"
+    for kind in _EVENT_TICKET_KINDS
+    for field in ("token", "uhs", "xuid", "expiry")
+)
+WINDOWS_TITLE_APP_ID = "0000000040159362"
+ANDROID_APP_ID = "0000000048183522"
 _ACHIEVEMENTS_CACHE_FIELDS = (
     *_ACHIEVEMENTS_FIELDS,
     "achievements_expiry_epoch",
@@ -380,6 +389,65 @@ def _sanitize_optional_achievements(payload, now=None, min_ttl=60):
     return sanitized
 
 
+def _validated_event_ticket_fields(payload, now=None, min_ttl=60,
+                                  expected_xuid=None):
+    """Return both event tickets only when they belong to the expected Xbox account."""
+    from datetime import timezone
+
+    if not isinstance(payload, dict):
+        return {}
+    xuid = expected_xuid or payload.get("xbl_xuid")
+    if (not isinstance(xuid, str)
+            or not re.fullmatch(r"[0-9]{1,20}", xuid, re.ASCII)):
+        return {}
+    current = time.time() if now is None else now
+    result = {}
+    for kind in _EVENT_TICKET_KINDS:
+        token = payload.get(f"event_{kind}_token")
+        uhs = payload.get(f"event_{kind}_uhs")
+        ticket_xuid = payload.get(f"event_{kind}_xuid")
+        expiry = payload.get(f"event_{kind}_expiry")
+        if (not isinstance(token, str) or not token.strip()
+                or len(token) > 65536 or "\0" in token):
+            return {}
+        if (not isinstance(uhs, str) or not uhs
+                or len(uhs) > 256
+                or any(ord(char) < 33 or ord(char) > 126 for char in uhs)):
+            return {}
+        if ticket_xuid != xuid:
+            return {}
+        if not isinstance(expiry, str) or not expiry.strip():
+            return {}
+        try:
+            stamp = _parse_xbox_expiry(expiry)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            if stamp.timestamp() <= current + min_ttl:
+                return {}
+        except (ValueError, OverflowError, OSError):
+            return {}
+        result.update({
+            f"event_{kind}_token": token,
+            f"event_{kind}_uhs": uhs,
+            f"event_{kind}_xuid": ticket_xuid,
+            f"event_{kind}_expiry": expiry,
+        })
+    return result
+
+
+def _sanitize_optional_event_tickets(payload, now=None, min_ttl=60):
+    """Strip partial, stale, or cross-account event credentials."""
+    if not isinstance(payload, dict):
+        return payload
+    sanitized = {
+        key: value for key, value in payload.items()
+        if key not in _EVENT_TICKET_FIELDS
+    }
+    sanitized.update(_validated_event_ticket_fields(
+        payload, now=now, min_ttl=min_ttl))
+    return sanitized
+
+
 def _with_winegdk_expiry_epochs(payload):
     """Return a copy with WineGDK's decimal epoch expiry fields.
 
@@ -391,7 +459,8 @@ def _with_winegdk_expiry_epochs(payload):
 
     if not isinstance(payload, dict):
         return payload
-    enriched = _sanitize_optional_achievements(payload)
+    enriched = _sanitize_optional_event_tickets(
+        _sanitize_optional_achievements(payload))
     for iso_field, epoch_field in _WINEGDK_EXPIRY_EPOCH_FIELDS.items():
         raw = enriched.get(iso_field)
         try:
@@ -563,7 +632,7 @@ def _store_online_preauth(path, payload, expected_epoch=None):
 
 
 def xbl_preauth(msa_access_token, expected_account_epoch=None,
-                refresh_unreachable=False):
+                refresh_unreachable=False, require_event_tickets=False):
     """Run the whole Xbox Live auth chain (device + user + SISU tokens) from
     the host's OpenSSL stack and persist it as winegdk-preauth/device.json,
     where xgameruntime.dll short-circuits its own HTTP calls.
@@ -607,7 +676,10 @@ def xbl_preauth(msa_access_token, expected_account_epoch=None,
     # all: a launch that reuses it should not sign off mid-session.
     cached_ready = (_cached_account_matches(cached, account_epoch)
                     and not _online_preauth_problems(
-                        cached, min_ttl=_PREAUTH_REUSE_MARGIN))
+                        cached, min_ttl=_PREAUTH_REUSE_MARGIN)
+                    and (not require_event_tickets
+                         or _validated_event_ticket_fields(
+                             cached, min_ttl=_PREAUTH_REUSE_MARGIN)))
 
     def _keep_cache(log=info):
         """Store WineGDK's epoch fields onto ``cached`` if missing, then use it."""
@@ -838,12 +910,12 @@ def xbl_preauth(msa_access_token, expected_account_epoch=None,
             warn(f"xbl_preauth: {stage} returned an invalid response.")
             return None
 
-    def _sisu(rp, stage, record=True):
+    def _sisu(rp, stage, record=True, app_id=ANDROID_APP_ID):
         if not msa_access_token: return None
         try:
             r = _xbl_post("https://sisu.xboxlive.com/authorize", {
                 "AccessToken": "t=" + msa_access_token,
-                "AppId": "0000000048183522",
+                "AppId": app_id,
                 "deviceToken": device_token,
                 "Sandbox": "RETAIL",
                 "UseModernGamertag": True,
@@ -931,6 +1003,32 @@ def xbl_preauth(msa_access_token, expected_account_epoch=None,
     except (KeyError, IndexError, TypeError):
         pass
     xbl_privileges_present, xbl_privileges = _xbl_privilege_claim(xbl_claims)
+
+    event_ticket_fields = {}
+    account_xuid = xbl_claims.get("xid")
+    if require_event_tickets and isinstance(account_xuid, str):
+        candidate = {"xbl_xuid": account_xuid}
+        for kind, rp in (
+                ("device", "http://vortex.microsoft.com"),
+                ("user", "http://events.xboxlive.com")):
+            response = _sisu(
+                rp, "sisu-event-" + kind, record=False,
+                app_id=WINDOWS_TITLE_APP_ID) or {}
+            auth = response.get("AuthorizationToken")
+            claims = {}
+            try:
+                claims = auth["DisplayClaims"]["xui"][0]
+            except (KeyError, IndexError, TypeError):
+                pass
+            if isinstance(auth, dict):
+                candidate.update({
+                    f"event_{kind}_token": auth.get("Token"),
+                    f"event_{kind}_uhs": claims.get("uhs"),
+                    f"event_{kind}_xuid": claims.get("xid"),
+                    f"event_{kind}_expiry": auth.get("NotAfter", ""),
+                })
+        event_ticket_fields = _validated_event_ticket_fields(
+            candidate, expected_xuid=account_xuid)
 
     pf_auth = _authorize(
         "https://b980a380.minecraft.playfabapi.com/", "playfab")
@@ -1028,6 +1126,7 @@ def xbl_preauth(msa_access_token, expected_account_epoch=None,
         "obtained": int(time.time()),
     }
     out.update(achievements_fields)
+    out.update(event_ticket_fields)
     # Modern gamertag components are optional SISU claims.  Keep them
     # separate because GDK callers provide component-specific buffer sizes;
     # returning the classic tag for ModernSuffix can fail XblContext setup.
@@ -1062,6 +1161,7 @@ def xbl_preauth(msa_access_token, expected_account_epoch=None,
     if mp_token: bits.append(minted_via.get("multiplayer", "SISU") + "-mp")
     if realms_token: bits.append(minted_via.get("realms", "SISU") + "-realms")
     if lic_token: bits.append(minted_via.get("licensing", "SISU") + "-lic")
+    if event_ticket_fields: bits.append("Windows-title-event-tickets")
     ok(f"Xbox Live pre-auth: {', '.join(bits)}")
     _clear_xbl_preauth_diagnostic()
     return True

@@ -61,13 +61,9 @@ def library(game):
 
 
 def game_running(game):
-    """Whether the game runs from its launch mirror (Wine shows it with Windows or Unix separators)."""
-    require_game(game)
-    pattern = r'mirror[/\\]' + game + r'[/\\]Dungeons[/\\]Binaries[/\\]Win64[/\\]Dungeons-Win64-Shipping\.exe'
-    result = subprocess.run(['/usr/bin/pgrep', '-if', pattern], capture_output=True, text=True)
-    if result.returncode not in (0, 1):
-        raise RuntimeError('Could not check whether the game is running.')
-    return result.returncode == 0
+    """Whether the game runs (launcher_dungeons.game_running: any of its executables, from its launch mirror)."""
+    import launcher_dungeons
+    return launcher_dungeons.game_running(require_game(game))
 
 
 def require_closed(game):
@@ -465,13 +461,77 @@ def _real_folder(base, folder):
     return True
 
 
+# A Dungeons II mod compiled before a game update can call game functions the update removed; the game crashes when it
+# does (launcher_iostore). Such a mod is left out of the launch, and the Installed list says why.
+OUTDATED = ('Made for an earlier version of Minecraft Dungeons II: it calls game functions this version no longer '
+            'has, and the game crashes when it does. Blockintosh leaves it out until its author updates it.')
+
+
+def script_objects(game, paks):
+    """The installation's script objects, to check Dungeons II mods against (None: no check)."""
+    if game != 'dungeons2':
+        return None
+    import launcher_iostore
+    return launcher_iostore.game_script_objects(Path(paks))
+
+
+def outdated(base, files, objects):
+    """Whether a mod's IoStore containers import script objects the game doesn't have. Unknown counts as fine."""
+    if objects is None:
+        return False
+    import launcher_iostore
+    for name in files:
+        if name.lower().endswith('.utoc') and launcher_iostore.missing_imports(Path(base) / name, objects):
+            return True
+    return False
+
+
+def check(game, mods, game_folder=(), root=None):
+    """Mark installed and game-folder mods the located installation can't load (problem: OUTDATED)."""
+    if game != 'dungeons2' or not (mods or game_folder):
+        return
+    if root is None:
+        import launcher_dungeons
+        record = launcher_dungeons.status().get(game)
+        if not record or record.get('missing'):
+            return
+        root = record['path']
+    objects = script_objects(game, Path(root) / PAKS)
+    for mod in mods:
+        if outdated(mod['path'], mod['files'], objects):
+            mod['problem'] = OUTDATED
+    for mod in game_folder:
+        if outdated(Path(root) / PAKS / MODS_FOLDER, mod['files'], objects):
+            mod['problem'] = OUTDATED
+
+
+def _leave_out_game_folder_mods(game, mirror, paks, objects):
+    """Take the player's own ~mods entries that the game can't load out of the mirror (never out of the game folder).
+    Returns their names."""
+    if objects is None:
+        return []
+    found = [mod for mod in game_folder_mods(game, root=mirror) if outdated(paks / MODS_FOLDER, mod['files'], objects)]
+    if not found or not _real_folder(Path(mirror), paks / MODS_FOLDER):
+        return []
+    for mod in found:
+        for top in {PurePosixPath(name).parts[0] for name in mod['files']}:
+            entry = paks / MODS_FOLDER / top
+            if entry.is_symlink():
+                entry.unlink()
+        print('Left out ' + mod['name'] + ' from your game folder\'s ' + MODS_FOLDER + ': ' + OUTDATED, flush=True)
+    return [mod['name'] for mod in found]
+
+
 def link_into_mirror(game, mirror):
     """Link the installed mods into the mirror's Dungeons/Content/Paks/~mods, which the mirror builds as a real folder
-    (keeping links to the player's own ~mods files). Returns the names linked."""
+    (keeping links to the player's own ~mods files). Dungeons II mods the installation can't load are left out
+    (OUTDATED). Returns the names linked."""
     mods = [mod for mod in installed(game) if mod['files']]
+    paks = Path(mirror) / PAKS
+    objects = script_objects(game, paks) if paks.is_dir() else None
+    _leave_out_game_folder_mods(game, mirror, paks, objects)
     if not mods:
         return []
-    paks = Path(mirror) / PAKS
     if not paks.is_dir():
         print('This installation has no ' + PAKS.as_posix() + ' folder, so mods were not loaded.', flush=True)
         return []
@@ -481,6 +541,10 @@ def link_into_mirror(game, mirror):
         print('The game folder\'s ' + MODS_FOLDER + ' isn\'t a folder, so mods were not loaded.', flush=True)
         return []
     linked = []
+    left_out = [mod for mod in mods if outdated(mod['path'], mod['files'], objects)]
+    for mod in left_out:
+        print('Left out ' + mod['name'] + ': ' + OUTDATED, flush=True)
+    mods = [mod for mod in mods if mod not in left_out]
     for mod in mods:
         groups = {}
         for name in mod['files']:

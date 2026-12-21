@@ -31,3 +31,22 @@ def wine_prefix(path):
         if not alias.is_symlink() or os.readlink(alias) != str(prefix):
             raise RuntimeError('The Wine prefix path alias points to unexpected data.') from None
     return alias
+
+
+def profile_prefix(path):
+    """The profile's own prefix directory, for a path that may be wine_prefix()'s alias.
+
+    Wine is given the alias. Whatever checks a file against the profile it belongs to
+    (the shared library, data recovery, backups) needs the directory the alias stands
+    for: those checks compare paths, and the alias is neither inside the profile nor
+    spelled like it. Only an alias made here is followed, and only to the directory it
+    was made for; any other path, linked or not, comes back as given, so a linked
+    prefix is still seen and refused by those checks.
+    """
+    path = Path(path).expanduser().absolute()
+    if path.parent != ALIAS_ROOT or not path.is_symlink():
+        return path
+    target = Path(os.readlink(path))
+    if not target.is_absolute() or path.name != hashlib.sha256(os.fsencode(target)).hexdigest():
+        raise RuntimeError('The Wine prefix path alias points to unexpected data.')
+    return target

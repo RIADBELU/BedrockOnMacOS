@@ -9,7 +9,7 @@ An isolated run of Release 1.26.5203.0 reproduced Minecraft rewriting
 VSync remained `0`. This establishes the options normalization and the launcher
 reset mechanism independently of the affected M4/macOS 27.0.1 system.
 
-Settings → Performance → Apply Frame Pacing now saves VSync and the requested
+Settings → Display & performance → Apply frame pacing now saves VSync and the requested
 limit in the profile's `launch-settings.json`, separately for Release and
 Preview. Status reads that preference after exit. Existing profiles without a
 saved preference continue reading game options until the user applies a choice.

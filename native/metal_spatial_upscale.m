@@ -105,8 +105,14 @@ static id<MTLComputePipelineState> sharpen_pipeline(id<MTLDevice> device)
 /* sharpening without scaling, for a renderer that upscales with MetalFX itself */
 static BOOL sharpen_only(void)
 {
-    const char *only = getenv("BOM_METALFX_SHARPEN_ONLY");
-    return !spatial_factor() && only && !strcmp(only, "1") && spatial_sharpness() > 0;
+    /* asked every frame: read the environment once */
+    static BOOL only;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *value = getenv("BOM_METALFX_SHARPEN_ONLY");
+        only = !spatial_factor() && value && !strcmp(value, "1") && spatial_sharpness() > 0;
+    });
+    return only;
 }
 
 /* A layer's scaling state: the size the renderer asked for, its offscreen frames and the scaler. */

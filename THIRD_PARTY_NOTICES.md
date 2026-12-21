@@ -24,10 +24,15 @@ to it.
 | wine-uwp | [geoffwoollams/wine-uwp](https://github.com/geoffwoollams/wine-uwp) | LGPL-2.1-or-later | Windows 10 Edition: its Wine patches, with `patches/uwp`, built into WinRT and kernel DLLs bundled in the app (`assets/compiled-uwp`) |
 | mc-w10-versiondb | [MCMrARM/mc-w10-versiondb](https://github.com/MCMrARM/mc-w10-versiondb) | See upstream | UWP prototype only: the list of Windows Update IDs per build, read at run time, not bundled |
 | GDK-Proton threading delegate | [Weather-OS/GDK-Proton](https://github.com/Weather-OS/GDK-Proton) | See upstream | One checksum-pinned DLL, bundled in the beta app |
-| Blockintosh Wine 6.0 | [aaf2tbz/blockintosh-wine](https://github.com/aaf2tbz/blockintosh-wine) | LGPL-2.1-or-later (Wine), see bundle notices | Bundled runtime for FEX and Rosetta |
+| Blockintosh Wine 9.0 | [aaf2tbz/blockintosh-wine](https://github.com/aaf2tbz/blockintosh-wine) | LGPL-2.1-or-later (Wine), see bundle notices | Bundled runtime for FEX and Rosetta |
+| Blockintosh Wine Intel 7.0 | [aaf2tbz/blockintosh-wine](https://github.com/aaf2tbz/blockintosh-wine) | Wine LGPL-2.1-or-later, DXVK zlib, VKD3D-Proton LGPL-2.1-or-later, MoltenVK Apache-2.0 | Bundled runtime of Blockintosh Intel |
+| Python 3.13 (Intel) | [python.org](https://www.python.org) macOS installer | PSF-2.0 | Private interpreter of Blockintosh Intel |
 | MetalSharp Wine | [metalsharp/MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine) | Wine LGPL-2.1-or-later. Build glue AGPL-3.0. WineMetalGL LGPL-3.0 | Base of Blockintosh Wine, patched |
 | FEX | [FEX-Emu/FEX](https://github.com/FEX-Emu/FEX) | MIT | Bundled inside the runtime |
 | Mullion | [aaf2tbz/mullion](https://github.com/aaf2tbz/mullion) | LGPL-2.1-or-later | Bundled inside the runtime, patched |
+| PearRuntime | [denizomer10/PearRuntime](https://github.com/denizomer10/PearRuntime) | MIT | Minecraft for iOS (Blockintosh Native): built at a pinned commit with Blockintosh's own modules and bundled |
+| ipsw | [blacktop/ipsw](https://github.com/blacktop/ipsw) | See upstream | Minecraft for iOS: installed with Homebrew on the player's Mac when they set it up, not bundled |
+| SDL_GameControllerDB | [mdqinc/SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) | Zlib | Controller mappings for SDL in every Windows game's Wine session: the pinned `gamecontrollerdb.txt`, bundled (`assets/controllers`) |
 | MetalVulkan (VKD3D-Proton-MacOS) | [metalsharp/MetalVulkan](https://github.com/metalsharp/MetalVulkan) | LGPL-2.1 | Bundled inside the runtime, patched. Test shaders in `tests/` |
 | DXVK-MacOS and DXGI | Shipped with the runtime | zlib | Bundled inside the runtime |
 | MoltenVK | [KhronosGroup/MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache-2.0 | Bundled inside the runtime |
@@ -53,6 +58,7 @@ to it.
 | BetterRTX presets | [bedrock.graphics](https://bedrock.graphics/) | Each author's terms | Chosen and supplied by the player |
 | Gcenx Wine builds | [Gcenx/macOS_Wine_builds](https://github.com/Gcenx/macOS_Wine_builds) | LGPL-2.1-or-later | Optional local download for testing, not redistributed |
 | Microsoft GameInput | Microsoft, from the licensed game | Microsoft terms | Extracted on the player's Mac, not redistributed |
+| Streamline Pixel icons | [Streamline](https://www.streamlinehq.com) ([webalys-hq/streamline-vectors](https://github.com/webalys-hq/streamline-vectors)) | CC-BY-4.0 | One icon, `design-color-painting-palette`, converted to a 20×20 PNG and bundled as the new look's theme button |
 
 Credit for ideas and references that did not contribute code is in
 [CONTRIBUTORS.md](CONTRIBUTORS.md).
@@ -123,6 +129,9 @@ contributors, LGPL-2.1-or-later).
   `winegdk-native5/0010` patch and keeps its LGPL-2.1-or-later notices in
   `patches/winegdk/0005-file-save-picker.patch`.
 - The selected-path save result is in `native/winrt/macos_storage_file.h`.
+- The Windows App SDK's save picker (`Microsoft.Windows.Storage.Pickers.FileSavePicker`) is
+  `patches/winegdk/0009-app-sdk-file-save-picker.patch`. Its interface is declared after Microsoft's
+  `Microsoft.Windows.Storage.Pickers.idl` (Windows App SDK 1.8, MIT License).
 - The StorageFile activation factory and caller-apartment completion in
   `patches/winegdk/0007-native-picker-completion.patch` are adapted from the
   pinned BedrockOnLinux `winegdk-native5/0002` patch and keep its
@@ -146,7 +155,7 @@ Wine and CrossOver msync keep their LGPL-2.1-or-later terms.
 
 Blockintosh (and the UWP prototype app, `scripts/build-uwp-prototype-app.py`) bundles DLLs built by
 `scripts/build-uwp-overlay.py` (cached in `assets/compiled-uwp`, for x86_64 and, as ARM64X, for FEX) from
-Blockintosh Wine 6.0's Wine source, geoffwoollams/wine-uwp's Wine patches at commit `8ffa810`
+Blockintosh Wine's Wine source (9.0's, for each lane's set), geoffwoollams/wine-uwp's Wine patches at commit `8ffa810`
 (tag `11.22-uwp6`, without 0107) and the Blockintosh changes in `patches/uwp`. They are LGPL-2.1-or-later Wine
 derivatives; the build script names every input, so the corresponding source can be rebuilt. wine-uwp's DXVK patches
 are not used. msxml3's `IXMLHTTPRequest2` transport (patches/uwp 0004) is adapted from BedrockNative/WineGDK's
@@ -175,13 +184,13 @@ this repository. The local beta app includes the checksum-verified delegate.
 Its runtime packaging and redistribution terms are separate from the LGPL
 source modules above.
 
-## Blockintosh Wine 6.0 (current runtime)
+## Blockintosh Wine 9.0 (current runtime)
 
 Both current runtime lanes use
-[aaf2tbz/blockintosh-wine v6.0](https://github.com/aaf2tbz/blockintosh-wine/releases/tag/v6.0),
-based on MetalSharp Wine 11.0 (Wine 11.22), with MetalVulkan 7.0 (VKD3D-Proton-MacOS
-and DXVK-MacOS in one lane), Mullion e2c7adc1, WineMetalGL 4.1.0 (c5c1a35d) and, on FEX,
-FEX 2b0ddfd8. The bundles are Developer ID signed and notarized and keep their
+[aaf2tbz/blockintosh-wine v9.0](https://github.com/aaf2tbz/blockintosh-wine/releases/tag/v9.0),
+based on MetalSharp Wine 15.0 (Wine 12.0-rc1), with MetalVulkan 3ae9e30d (VKD3D-Proton-MacOS
+and DXVK-MacOS in one lane), Mullion 03cb3a2a, WineMetalGL 4.7.1 (726c9322) and, on FEX,
+FEX a30542b0. The bundles are Developer ID signed and notarized and keep their
 `share/licenses` trees, including Apple's unmodified GPTK licenses and
 acknowledgements. Source and archive pins are in `sources.lock.json`.
 
@@ -189,10 +198,33 @@ MetalSharp's own build glue and documentation are AGPL-3.0. WineMetalGL is
 LGPL-3.0. Apple's Metal Shader Converter is unmodified and keeps its original
 signature, license and acknowledgements in `share/licenses/metal-shaderconverter`.
 
+## Blockintosh Wine Intel 7.0 (Blockintosh Intel)
+
+`Blockintosh Intel.app` uses `Blockintosh-Wine-7.0-intel.zip` from the same
+[v7.0 release](https://github.com/aaf2tbz/blockintosh-wine/releases/tag/v7.0): Wine 11.20 for x86_64,
+DXVK 3.1.1 (patched for MoltenVK on macOS 13 and later) on Khronos MoltenVK 1.4.2, and a Direct3D 12
+lane with MetalSharp Wine 12.0's VKD3D-Proton DLLs and MetalVulkan f11586d1's MoltenVK with an AMD
+robustness2 patch. Its recipe builds on the Intel work of koels and RIADBELU
+(multision/BedrockOnMacOS#25 and #26). The bundle is Developer ID signed and notarized; its record
+and per-file checksums are pinned as `metalsharp_blockintosh_intel` and `blockintosh_wine_release_intel`
+in `sources.lock.json`. The Wine, DXVK, VKD3D-Proton and MoltenVK licenses are in its `share` tree.
+
+Blockintosh Intel's private Python is python.org's 3.13 macOS installer (`launcher_python_x86_64`,
+signature and checksum pinned), thinned to x86_64 without Tcl/Tk. Python's license is included as
+`python-org-LICENSE.txt`. cryptography 48.0.1, cffi, pycparser, websocket-client and olefile are
+installed into it from `scripts/requirements-auth-x86_64.txt`; OpenSSL 3.5.9 is linked statically into
+its sign-in engine as on Apple silicon.
+
 ## Earlier runtimes
 
 These notes cover runtimes used by earlier builds. They stay here because
 those builds and their sources are still published.
+
+### Blockintosh Wine 6.0 (0.7.0 build 84)
+
+[aaf2tbz/blockintosh-wine v6.0](https://github.com/aaf2tbz/blockintosh-wine/releases/tag/v6.0),
+based on MetalSharp Wine 11.0 (Wine 11.22), with MetalVulkan 7.0, Mullion e2c7adc1,
+WineMetalGL 4.1.0 (c5c1a35d) and, on FEX, FEX 2b0ddfd8.
 
 ### Blockintosh Wine 5.0 (0.6.9 build 83)
 
@@ -267,6 +299,33 @@ the optional download. Minecraft, profiles and credentials are excluded.
 GPTK is not covered by the AGPL. Anyone who redistributes it must follow
 Apple's license.
 
+## PearRuntime (MIT)
+
+Minecraft for iOS (Blockintosh Native, `scripts/ios_native_poc.py`) runs with
+PearRuntime by PearSilicon contributors, at the pinned commit
+`f25e65e12f839556b0df04884e398695846a276a` (its Objective-C++ Mac Catalyst
+runtime). Packaging builds its core, input, graphics, Metal, device, storage,
+services and performance modules together with Blockintosh's own modules
+(`native/ios_runtime`) into `runtime/pearruntime/libPearRuntime.dylib` in the
+app's backend, with its `libcxxcompat.dylib`. Copyright (c) 2026 PearSilicon
+contributors. The license is in
+[licenses/PearRuntime-MIT.txt](licenses/PearRuntime-MIT.txt), and a copy ships
+beside the runtime.
+
+## SDL_GameControllerDB (Zlib)
+
+Controllers in the Windows games are read by the SDL2 inside Blockintosh Wine, and SDL turns a pad into Xbox
+controls only when it has a mapping for it. Blockintosh bundles the community database
+`gamecontrollerdb.txt` from SDL_GameControllerDB, unmodified, at the pinned commit
+`7593c5fe37f730b9a0dba7f60e1cb2d22ee6e4de` (`assets/controllers/gamecontrollerdb.txt`, checksum in
+`sources.lock.json`), and points SDL at its macOS mappings (`scripts/launcher_controllers.py`). Copyright (C)
+1997-2025 Sam Lantinga and the SDL_GameControllerDB contributors. The license is in
+[licenses/SDL_GameControllerDB-Zlib.txt](licenses/SDL_GameControllerDB-Zlib.txt).
+
+OpenJoystickDriver ([OpenJoystickDriver/OpenJoystickDriver](https://github.com/OpenJoystickDriver/OpenJoystickDriver),
+MPL-2.0) is not bundled: when a player has installed its command-line tool, the launcher reads the mappings it prints
+for its virtual pads.
+
 ## Sparkle (MIT)
 
 The launcher embeds Sparkle 2.9.6 at `Contents/Frameworks/Sparkle.framework`
@@ -276,6 +335,18 @@ Corporation, Big Nerd Ranch and others. The full license, including the
 external licenses Sparkle lists, is in
 [licenses/Sparkle-MIT.txt](licenses/Sparkle-MIT.txt). The framework keeps its
 upstream signature.
+
+## Streamline Pixel icon (CC BY 4.0)
+
+The new look's theme button uses the "design color painting palette" icon
+from Streamline's free Pixel icons, by Streamline
+([streamlinehq.com](https://www.streamlinehq.com),
+[webalys-hq/streamline-vectors](https://github.com/webalys-hq/streamline-vectors)),
+licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Changes: its vector drawing was rasterized onto its own 20×20 pixel grid as
+`native/BedrockOnMacOS/Sources/BedrockOnMacOS/Resources/theme-palette.png`, and
+the launcher draws it as a template in the button's colour.
 
 ## Private Python and native libraries
 

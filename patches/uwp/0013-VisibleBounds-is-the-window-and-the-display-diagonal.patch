@@ -1,0 +1,264 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Blockintosh <noreply@blockintosh.invalid>
+Date: Wed, 9 Dec 2026 17:25:57 -0700
+Subject: [PATCH] twinapi.appcore: VisibleBounds is the window's client area,
+ and the display has a diagonal size
+
+ApplicationView.VisibleBounds was the whole screen while CoreWindow.Bounds is the window's client area. In a window
+smaller than the screen, an app that lays its HUD out in the visible bounds put part of it outside the window: the
+likely reason Minecraft 1.16.200's HUD was missing. VisibleBounds is now the CoreWindow's bounds (nothing covers them
+here: no taskbar, no touch keyboard), and VisibleBoundsChanged is raised with each SizeChanged.
+DisplayInformation.DiagonalSizeInInches was NULL; it is now worked out from the display's size in millimetres, as an
+app that sizes its interface by it expects a value.
+---
+ dlls/twinapi.appcore/application_view.c    | 94 +++++++++++++++++++---
+ dlls/twinapi.appcore/core_gen.c            | 19 ++++-
+ dlls/twinapi.appcore/core_input_gen.c      |  1 +
+ dlls/twinapi.appcore/display_information.c | 34 +++++++-
+ dlls/twinapi.appcore/private.h             |  2 +
+ 5 files changed, 136 insertions(+), 14 deletions(-)
+
+diff --git a/dlls/twinapi.appcore/application_view.c b/dlls/twinapi.appcore/application_view.c
+index 1f8ad18..f6aa3e3 100644
+--- a/dlls/twinapi.appcore/application_view.c
++++ b/dlls/twinapi.appcore/application_view.c
+@@ -230,30 +230,107 @@ static HRESULT WINAPI view2_put_SuppressSystemOverlays(IApplicationView2 *iface,
+     return S_OK;
+ }
+ 
++/* The window's client area, as CoreWindow.Bounds: it was the whole screen, so in a window smaller than the screen an
++ * app that lays its HUD out in the visible bounds put part of it outside the window. */
+ static HRESULT WINAPI view2_get_VisibleBounds(IApplicationView2 *iface, Rect *value)
+ {
+-    FIXME("iface %p, value %p semi-stub!\n", iface, value);
+-    value->X = 0.0f;
+-    value->Y = 0.0f;
+-    value->Width = GetSystemMetrics(SM_CXSCREEN) / core_view_scale();
+-    value->Height = GetSystemMetrics(SM_CYSCREEN) / core_view_scale();
++    if (!value) return E_POINTER;
++    core_window_bounds(value);
++    TRACE("iface %p -> %.0fx%.0f.\n", iface, value->Width, value->Height);
+     return S_OK;
+ }
+ 
++/* VisibleBoundsChanged, raised with the CoreWindow's SizeChanged */
++static CRITICAL_SECTION visible_bounds_cs;
++static CRITICAL_SECTION_DEBUG visible_bounds_cs_debug =
++{
++    0, 0, &visible_bounds_cs,
++    { &visible_bounds_cs_debug.ProcessLocksList, &visible_bounds_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": visible_bounds_cs") }
++};
++static CRITICAL_SECTION visible_bounds_cs = { &visible_bounds_cs_debug, -1, 0, 0, 0, 0 };
++static struct { ITypedEventHandler_ApplicationView_IInspectable *handler; INT64 token; } *visible_bounds_handlers;
++static UINT32 visible_bounds_count, visible_bounds_capacity;
++static INT64 visible_bounds_token;
++static IApplicationView *current_view;
++
+ static HRESULT WINAPI view2_add_VisibleBoundsChanged(IApplicationView2 *iface, ITypedEventHandler_ApplicationView_IInspectable *handler,
+                                                      EventRegistrationToken *token)
+ {
+-    FIXME("iface %p, handler %p, token %p semi-stub!\n", iface, handler, token);
+-    token->value = 1;
++    void *grown;
++
++    TRACE("iface %p, handler %p, token %p.\n", iface, handler, token);
++    if (!handler || !token) return E_INVALIDARG;
++    EnterCriticalSection(&visible_bounds_cs);
++    if (visible_bounds_count == visible_bounds_capacity)
++    {
++        UINT32 capacity = max(4, visible_bounds_capacity * 2);
++        if (!(grown = realloc(visible_bounds_handlers, capacity * sizeof(*visible_bounds_handlers))))
++        {
++            LeaveCriticalSection(&visible_bounds_cs);
++            return E_OUTOFMEMORY;
++        }
++        visible_bounds_handlers = grown;
++        visible_bounds_capacity = capacity;
++    }
++    ITypedEventHandler_ApplicationView_IInspectable_AddRef(handler);
++    visible_bounds_handlers[visible_bounds_count].handler = handler;
++    visible_bounds_handlers[visible_bounds_count].token = token->value = ++visible_bounds_token;
++    visible_bounds_count++;
++    LeaveCriticalSection(&visible_bounds_cs);
+     return S_OK;
+ }
+ 
+ static HRESULT WINAPI view2_remove_VisibleBoundsChanged(IApplicationView2 *iface, EventRegistrationToken token)
+ {
+-    FIXME("iface %p, token %#I64x semi-stub!\n", iface, token.value);
++    ITypedEventHandler_ApplicationView_IInspectable *handler = NULL;
++    UINT32 i;
++
++    TRACE("iface %p, token %#I64x.\n", iface, token.value);
++    EnterCriticalSection(&visible_bounds_cs);
++    for (i = 0; i < visible_bounds_count; i++)
++    {
++        if (visible_bounds_handlers[i].token != token.value) continue;
++        handler = visible_bounds_handlers[i].handler;
++        memmove(&visible_bounds_handlers[i], &visible_bounds_handlers[i + 1],
++                (visible_bounds_count - i - 1) * sizeof(*visible_bounds_handlers));
++        visible_bounds_count--;
++        break;
++    }
++    LeaveCriticalSection(&visible_bounds_cs);
++    if (handler) ITypedEventHandler_ApplicationView_IInspectable_Release(handler);
+     return S_OK;
+ }
+ 
++void application_view_raise_visible_bounds(void)
++{
++    ITypedEventHandler_ApplicationView_IInspectable **handlers;
++    IApplicationView *view;
++    UINT32 i, count;
++
++    EnterCriticalSection(&visible_bounds_cs);
++    if (!(view = current_view) || !(count = visible_bounds_count) || !(handlers = malloc(count * sizeof(*handlers))))
++    {
++        LeaveCriticalSection(&visible_bounds_cs);
++        return;
++    }
++    IApplicationView_AddRef(view);
++    for (i = 0; i < count; i++)
++    {
++        handlers[i] = visible_bounds_handlers[i].handler;
++        ITypedEventHandler_ApplicationView_IInspectable_AddRef(handlers[i]);
++    }
++    LeaveCriticalSection(&visible_bounds_cs);
++    TRACE("%u handlers.\n", count);
++    for (i = 0; i < count; i++)
++    {
++        ITypedEventHandler_ApplicationView_IInspectable_Invoke(handlers[i], (IApplicationView *)view, NULL);
++        ITypedEventHandler_ApplicationView_IInspectable_Release(handlers[i]);
++    }
++    free(handlers);
++    IApplicationView_Release(view);
++}
++
+ static HRESULT WINAPI view2_SetDesiredBoundsMode(IApplicationView2 *iface, ApplicationViewBoundsMode mode, boolean *success)
+ {
+     TRACE("iface %p, mode %d, success %p.\n", iface, mode, success);
+@@ -485,7 +562,6 @@ static const IApplicationView3Vtbl view3_vtbl =
+     view3_SetPreferredMinSize,
+ };
+ 
+-static IApplicationView *current_view;
+ static boolean terminate_on_final_close = TRUE;
+ static ApplicationViewWindowingMode preferred_windowing_mode;
+ static BOOL preferred_windowing_mode_loaded;
+diff --git a/dlls/twinapi.appcore/core_gen.c b/dlls/twinapi.appcore/core_gen.c
+index 64414e4..398e10f 100644
+--- a/dlls/twinapi.appcore/core_gen.c
++++ b/dlls/twinapi.appcore/core_gen.c
+@@ -810,16 +810,29 @@ static HRESULT WINAPI core_window_get_AutomationHostProvider(ICoreWindow *iface,
+ static void core_default_bounds(RECT *rect);
+ float core_view_scale(void);
+ 
+-static HRESULT WINAPI core_window_get_Bounds(ICoreWindow *iface, __x_ABI_CWindows_CFoundation_CRect *value)
++static void client_bounds(HWND hwnd, __x_ABI_CWindows_CFoundation_CRect *value)
+ {
+-    struct core_window *impl __attribute__((unused)) = impl_from_core_window(iface);
+     RECT rect;
+-    if (impl->hwnd) GetClientRect(impl->hwnd, &rect);
++    if (hwnd) GetClientRect(hwnd, &rect);
+     else core_default_bounds(&rect);
+     value->X = 0; value->Y = 0; value->Width = (rect.right - rect.left) / core_view_scale(); value->Height = (rect.bottom - rect.top) / core_view_scale();
++}
++
++static HRESULT WINAPI core_window_get_Bounds(ICoreWindow *iface, __x_ABI_CWindows_CFoundation_CRect *value)
++{
++    struct core_window *impl __attribute__((unused)) = impl_from_core_window(iface);
++    client_bounds(impl->hwnd, value);
+     return S_OK;
+ }
+ 
++HWND core_window_hwnd(void);
++
++/* ApplicationView.VisibleBounds: the CoreWindow's bounds, as nothing (no taskbar, no touch keyboard) covers them */
++void core_window_bounds(__x_ABI_CWindows_CFoundation_CRect *value)
++{
++    client_bounds(core_window_hwnd(), value);
++}
++
+ static HRESULT WINAPI core_window_get_CustomProperties(ICoreWindow *iface, __x_ABI_CWindows_CFoundation_CCollections_CIPropertySet **value)
+ {
+     FIXME("iface %p stub!\n", iface);
+diff --git a/dlls/twinapi.appcore/core_input_gen.c b/dlls/twinapi.appcore/core_input_gen.c
+index ce78da0..d63cbc4 100644
+--- a/dlls/twinapi.appcore/core_input_gen.c
++++ b/dlls/twinapi.appcore/core_input_gen.c
+@@ -1256,6 +1256,7 @@ void core_input_raise_visibility(ICoreWindow *sender, BOOL visible)
+ void core_input_raise_size(ICoreWindow *sender, float w, float h)
+ {
+     UINT32 i;
++    application_view_raise_visible_bounds();
+     w /= core_view_scale(); h /= core_view_scale();
+     TRACE("sender %p, size %fx%f, %u handlers.\n", sender, w, h, handlers[EV_SIZE].n);
+     for (i = 0; i < handlers[EV_SIZE].n; i++)
+diff --git a/dlls/twinapi.appcore/display_information.c b/dlls/twinapi.appcore/display_information.c
+index 5fef83a..2e04916 100644
+--- a/dlls/twinapi.appcore/display_information.c
++++ b/dlls/twinapi.appcore/display_information.c
+@@ -1,5 +1,7 @@
+ /* WinRT Windows.Graphics.Display.DisplayInformation (prototype, hand-declared interfaces) */
++#include <math.h>
+ #include "private.h"
++#include "roapi.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
+ 
+@@ -86,11 +88,39 @@ static struct probe probe_obj = { probe_vtbl };
+  * IDisplayInformation4 (slots 6, 7: ScreenWidthInRawPixels, ScreenHeightInRawPixels) */
+ static const GUID IID_IDisplayInformation3_local = { 0xdb15011d, 0x0f09, 0x4466, { 0x8f, 0xf3, 0x11, 0xde, 0x9a, 0x3c, 0x92, 0x9a } };
+ static const GUID IID_IDisplayInformation4_local = { 0xc972ce2f, 0x1242, 0x46be, { 0xb5, 0x36, 0xe1, 0xaa, 0xfe, 0x9e, 0x7a, 0xcf } };
++/* The primary display's diagonal from its size in millimetres. Windows has it from the monitor; an app that sizes
++ * its interface by it may not expect NULL. */
+ static HRESULT WINAPI di3_get_DiagonalSizeInInches(void *iface, void **value)
+ {
+-    TRACE("iface %p: size unknown.\n", iface);
++    static const WCHAR class_name[] = L"Windows.Foundation.PropertyValue";
++    __x_ABI_CWindows_CFoundation_CIPropertyValueStatics *statics;
++    IInspectable *inspectable;
++    double inches = 0.0;
++    HSTRING str;
++    HRESULT hr;
++    HDC hdc;
++
++    if (!value) return E_POINTER;
+     *value = NULL;
+-    return S_OK;
++    if ((hdc = GetDC(NULL)))
++    {
++        double width = GetDeviceCaps(hdc, HORZSIZE), height = GetDeviceCaps(hdc, VERTSIZE);
++        inches = sqrt(width * width + height * height) / 25.4;
++        ReleaseDC(NULL, hdc);
++    }
++    TRACE("iface %p -> %.1f inches.\n", iface, inches);
++    if (inches <= 0.0) return S_OK;
++    if (FAILED(hr = WindowsCreateString(class_name, wcslen(class_name), &str))) return hr;
++    hr = RoGetActivationFactory(str, &IID___x_ABI_CWindows_CFoundation_CIPropertyValueStatics, (void **)&statics);
++    WindowsDeleteString(str);
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = __x_ABI_CWindows_CFoundation_CIPropertyValueStatics_CreateDouble(statics, inches, &inspectable)))
++    {
++        hr = IInspectable_QueryInterface(inspectable, &IID___FIReference_1_DOUBLE, value);
++        IInspectable_Release(inspectable);
++    }
++    __x_ABI_CWindows_CFoundation_CIPropertyValueStatics_Release(statics);
++    return hr;
+ }
+ static void primary_mode(UINT32 *width, UINT32 *height)
+ {
+diff --git a/dlls/twinapi.appcore/private.h b/dlls/twinapi.appcore/private.h
+index d14e0a1..4568700 100644
+--- a/dlls/twinapi.appcore/private.h
++++ b/dlls/twinapi.appcore/private.h
+@@ -144,6 +144,8 @@ extern IActivationFactory *data_transfer_manager_statics_factory;
+     DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
+ 
+ extern float core_view_scale(void);
++extern void core_window_bounds(Rect *value);   /* core_gen.c */
++extern void application_view_raise_visible_bounds(void);   /* application_view.c */
+ extern BOOL manifest_property(const char *element, WCHAR *out, UINT32 out_len);
+ extern BOOL manifest_app_visual(const char *attribute, WCHAR *out, UINT32 out_len);
+ extern void app_display_name(WCHAR *out, UINT32 out_len);

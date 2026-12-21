@@ -16,9 +16,9 @@ import launcher_discord as discord
 
 class DiscordTests(unittest.TestCase):
     def snapshot(self, **changes):
-        return dict(enabled=True, applicationID=discord.APPLICATION_ID, showLauncher=True,
-                    shareActivity=True, phase='launcher', page='Play', launcherStartedAt=100,
-                    gameStartedAt=200, edition='release', version='1.21.100', **changes)
+        return dict(dict(enabled=True, applicationID=discord.APPLICATION_ID, showLauncher=True,
+                         shareActivity=True, phase='launcher', page='Play', launcherStartedAt=100,
+                         gameStartedAt=200, edition='release', version='1.21.100'), **changes)
 
     def worker(self):
         worker = discord.Worker(-1, Mock(), paths=[])
@@ -33,22 +33,105 @@ class DiscordTests(unittest.TestCase):
         snapshot = self.snapshot()
         launcher = discord.activity(snapshot)
         self.assertEqual(launcher['details'], 'In the launcher')
+        self.assertEqual(launcher['state'], 'Play')
         self.assertEqual(launcher['timestamps']['start'], 100)
-        snapshot.update(phase='game', edition='preview')
+        self.assertEqual(launcher['assets'], {'large_image': 'blockintosh', 'large_text': discord.BLOCKINTOSH_TEXT})
+        snapshot.update(phase='game')
+        release = discord.activity(snapshot)
+        self.assertEqual(release['details'], 'Bedrock Edition 1.21.100')
+        self.assertEqual(release['state'], 'Playing')
+        self.assertEqual(release['assets']['large_image'], 'minecraft')
+        self.assertEqual(release['assets']['large_text'], 'Minecraft: Bedrock Edition 1.21.100')
+        self.assertEqual(release['assets']['small_image'], 'blockintosh')
+        snapshot.update(edition='preview', version='1.21.110.22')
         game = discord.activity(snapshot)
-        self.assertEqual(game['details'], 'Playing Minecraft')
-        self.assertIn('Minecraft Preview', game['state'])
-        self.assertEqual(game['assets']['small_image'], 'minecraft_preview')
+        self.assertEqual(game['details'], 'Bedrock Preview 1.21.110.22')
+        self.assertEqual(game['assets']['large_image'], 'minecraft_preview')
+        self.assertEqual(game['assets']['large_text'], 'Minecraft Preview 1.21.110.22')
         self.assertEqual(game['timestamps']['start'], 200)
         snapshot.update(phase='world', label='Singleplayer', startedAt=300)
-        self.assertEqual(discord.activity(snapshot)['details'], 'Singleplayer')
+        self.assertEqual(discord.activity(snapshot)['state'], 'Singleplayer')
         self.assertEqual(discord.activity(snapshot)['timestamps']['start'], 300)
         snapshot.update(label='LAN world', detail='Hosting LAN')
-        self.assertIn('Hosting LAN', discord.activity(snapshot)['state'])
+        self.assertEqual(discord.activity(snapshot)['state'], 'LAN world · Hosting LAN')
         snapshot.update(label='Realm', detail=None)
-        self.assertEqual(discord.activity(snapshot)['details'], 'Realm')
+        self.assertEqual(discord.activity(snapshot)['state'], 'Realm')
         snapshot.update(editor=True)
-        self.assertEqual(discord.activity(snapshot)['details'], 'Using The Editor')
+        self.assertEqual(discord.activity(snapshot)['state'], 'Using The Editor')
+        snapshot.update(phase='launching')
+        self.assertEqual(discord.activity(snapshot)['state'], 'Starting The Editor')
+        snapshot.update(editor=False)
+        self.assertEqual(discord.activity(snapshot)['state'], 'Starting the game')
+
+    def test_native_ios_and_windows_10_bedrock_builds_say_how_they_run(self):
+        for edition, variant in (('ios', 'iOS app'), ('uwp', 'Windows 10 Edition')):
+            value = discord.activity(self.snapshot(phase='game', game='bedrock', edition=edition))
+            self.assertEqual(value['details'], 'Bedrock Edition 1.21.100 · ' + variant)
+            self.assertEqual(value['assets']['large_image'], 'minecraft')
+            self.assertIn(variant, value['assets']['large_text'])
+
+    def test_java_edition_shows_version_loader_and_installation(self):
+        snapshot = self.snapshot(phase='game', game='java', version='1.21.4', loader='fabric', loaderVersion='0.16.9',
+                                 installation='Fabric with friends', renderer='winemetalgl')
+        value = discord.activity(snapshot)
+        self.assertEqual(value['details'], 'Java Edition 1.21.4')
+        self.assertEqual(value['state'], 'Fabric 0.16.9 · Fabric with friends')
+        self.assertEqual(value['assets']['large_image'], 'minecraft')
+        self.assertEqual(value['assets']['large_text'], 'Minecraft: Java Edition 1.21.4')
+        self.assertEqual(value['assets']['small_image'], 'blockintosh')
+        self.assertEqual(value['timestamps']['start'], 200)
+        for loader, name in (('quilt', 'Quilt'), ('forge', 'Forge'), ('neoforge', 'NeoForge')):
+            snapshot.update(loader=loader)
+            self.assertTrue(discord.activity(snapshot)['state'].startswith(name + ' 0.16.9'))
+        snapshot.update(phase='launching', loader='forge', loaderVersion='47.3.0', modpack='All the Mods 9')
+        self.assertEqual(discord.activity(snapshot)['state'], 'Starting · Forge 47.3.0 · All the Mods 9')
+        # A default name repeating the version adds nothing; no world phase exists for Java Edition.
+        snapshot.update(phase='world', loader='vanilla', loaderVersion='', modpack=None, installation='1.21.4', label='Hidden')
+        value = discord.activity(snapshot)
+        self.assertEqual(value['state'], 'Vanilla')
+        self.assertNotIn('Hidden', json.dumps(value))
+        snapshot.update(installation='My world', shareActivity=False, modpack='Secret pack')
+        value = discord.activity(snapshot)
+        self.assertEqual(value['state'], 'Vanilla')
+        self.assertNotIn('My world', json.dumps(value))
+        self.assertNotIn('Secret', json.dumps(value))
+
+    def test_dungeons_dungeons_ii_and_legends_have_their_own_art(self):
+        for game, title in (('dungeons', 'Minecraft Dungeons'), ('dungeons2', 'Minecraft Dungeons II'),
+                            ('legends', 'Minecraft Legends')):
+            value = discord.activity(self.snapshot(phase='game', game=game, gameStartedAt=250))
+            self.assertEqual(value['details'], title)
+            self.assertEqual(value['state'], 'Playing')
+            self.assertEqual(value['assets']['large_image'], game)
+            self.assertEqual(value['assets']['large_text'], title)
+            self.assertEqual(value['assets']['small_image'], 'blockintosh')
+            self.assertEqual(value['timestamps']['start'], 250)
+            self.assertNotIn('1.21.100', json.dumps(value))
+        self.assertEqual(discord.activity(self.snapshot(phase='game', game='dungeons', mods=3))['state'], 'Playing with 3 mods')
+        self.assertEqual(discord.activity(self.snapshot(phase='game', game='dungeons2', mods=1))['state'], 'Playing with 1 mod')
+        self.assertEqual(discord.activity(self.snapshot(phase='game', game='dungeons', mods=True))['state'], 'Playing')
+        self.assertEqual(discord.activity(self.snapshot(phase='launching', game='legends'))['state'], 'Starting the game')
+
+    def test_launcher_and_installing_activity(self):
+        value = discord.activity(self.snapshot(browsing='dungeons2', page='Mods'))
+        self.assertEqual(value['state'], 'Minecraft Dungeons II · Mods')
+        self.assertEqual(value['assets']['large_image'], 'blockintosh')
+        self.assertNotIn('small_image', value['assets'])
+        self.assertEqual(discord.activity(self.snapshot(page=None))['state'], 'Ready to play')
+        self.assertEqual(discord.activity(self.snapshot(browsing='unknown', page='Play'))['state'], 'Play')
+        java = discord.activity(self.snapshot(phase='installing', game='java', version='1.21.4'))
+        self.assertEqual(java['details'], 'Installing Java Edition 1.21.4')
+        self.assertEqual(java['state'], 'Downloading game files')
+        self.assertEqual(java['assets']['large_image'], 'minecraft')
+        self.assertEqual(java['timestamps']['start'], 100)
+        bedrock = discord.activity(self.snapshot(phase='installing'))
+        self.assertEqual(bedrock['details'], 'Installing Bedrock Edition')
+        dungeons = discord.activity(self.snapshot(phase='installing', game='dungeons'))
+        self.assertEqual(dungeons['assets']['large_image'], 'dungeons')
+        self.assertIsNone(discord.activity(self.snapshot(phase='installing', showLauncher=False)))
+        # Unknown titles and phases fall back to Bedrock and the launcher.
+        self.assertEqual(discord.activity(self.snapshot(phase='game', game='other'))['assets']['large_image'], 'minecraft')
+        self.assertEqual(discord.activity(self.snapshot(phase='other'))['details'], 'In the launcher')
 
     def test_privacy_controls_clear_and_redact_activity(self):
         snapshot = self.snapshot()
@@ -58,7 +141,8 @@ class DiscordTests(unittest.TestCase):
         self.assertIsNone(discord.activity(snapshot))
         snapshot.update(phase='world', label='Private server', startedAt=300, shareActivity=False)
         value = discord.activity(snapshot)
-        self.assertEqual(value['details'], 'Playing Minecraft')
+        self.assertEqual(value['details'], 'Bedrock Edition 1.21.100')
+        self.assertEqual(value['state'], 'Playing')
         self.assertEqual(value['timestamps']['start'], 200)
         self.assertNotIn('Private', json.dumps(value))
 
@@ -77,8 +161,10 @@ class DiscordTests(unittest.TestCase):
         for identifier in ('', '0', '١' * 18, '1' * 21, 1558843816000360539, None):
             snapshot = self.snapshot(); snapshot['applicationID'] = identifier
             self.assertIsNone(discord.activity(snapshot))
-        snapshot = self.snapshot(); snapshot.update(phase='world', label='🌍' * 100 + '\n')
-        self.assertLessEqual(len(discord.activity(snapshot)['details'].encode()), 128)
+        snapshot = self.snapshot(); snapshot.update(phase='world', label='🌍' * 100 + '\n', installation='🌍' * 100)
+        self.assertLessEqual(len(discord.activity(snapshot)['state'].encode()), 128)
+        snapshot.update(game='java', loader='🌍' * 100, loaderVersion='🌍' * 100)
+        self.assertLessEqual(len(discord.activity(snapshot)['state'].encode()), 128)
         self.assertEqual(discord.timestamp(float('nan'), 100), 100)
 
     def test_socket_discovery_all_slots_and_environment_fallbacks(self):
@@ -115,7 +201,7 @@ class DiscordTests(unittest.TestCase):
         worker.sent_at -= discord.UPDATE_SECONDS
         worker.tick()
         message = json.loads(worker.connection.sendall.call_args.args[0][8:])
-        self.assertEqual(message['args']['activity']['details'], 'LAN world')
+        self.assertEqual(message['args']['activity']['state'], 'LAN world')
         worker.tick(); self.assertEqual(worker.connection.sendall.call_count, 1)
 
     def test_disable_and_expired_lease_clear_immediately(self):

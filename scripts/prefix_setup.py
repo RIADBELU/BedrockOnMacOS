@@ -179,6 +179,6 @@ def configure_registry(wine, prefix, env, entries, *, hive="HKEY_LOCAL_MACHINE")
         launcher_setup.run([str(wine), "reg", "import", "Z:" + str(registration).replace("/", "\\")],
                            env=env, timeout=60, stage='Registry import (' + hive + ')')
     except subprocess.TimeoutExpired as error:
-        raise SystemExit("Wine registry setup timed out before Minecraft launched. "
+        raise SystemExit("Wine registry setup timed out before the game launched. "
                          "Close any game using this experimental prefix and retry.") from error
     return True

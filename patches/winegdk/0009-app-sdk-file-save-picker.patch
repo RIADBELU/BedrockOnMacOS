@@ -1,0 +1,644 @@
+Subject: [PATCH] The Windows App SDK's FileSavePicker
+
+Minecraft exports a structure block's structure through
+Microsoft.Windows.Storage.Pickers.FileSavePicker (Windows App SDK 1.8),
+not the UWP class of the same name. It shares the FileTypeChoices map and
+the host's save panel with that one, and returns the path in a
+PickFileResult, as FileOpenPicker does. As on Windows, the file chosen is
+created empty when there is none and left as it is otherwise.
+
+The two interface IDs are the ones Microsoft.WindowsAppRuntime.dll 1.8
+answers to.
+
+--- a/dlls/windows.storage/classes.idl
++++ b/dlls/windows.storage/classes.idl
+@@ -38,6 +38,7 @@
+ namespace Microsoft.Windows.Storage.Pickers
+ {
+     runtimeclass FileOpenPicker;
++    runtimeclass FileSavePicker;
+ }
+ 
+ namespace Windows.Storage.Pickers
+--- a/dlls/windows.storage/main.c
++++ b/dlls/windows.storage/main.c
+@@ -40,6 +40,8 @@
+         IActivationFactory_QueryInterface( random_access_stream_reference_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Microsoft_Windows_Storage_Pickers_FileOpenPicker ))
+         IActivationFactory_QueryInterface( file_open_picker_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Microsoft_Windows_Storage_Pickers_FileSavePicker ))
++        IActivationFactory_QueryInterface( app_file_save_picker_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, file_save_picker_class_name ))
+         IActivationFactory_QueryInterface( file_save_picker_factory, &IID_IActivationFactory, (void **)factory );
+ 
+--- a/dlls/windows.storage/pickers.c
++++ b/dlls/windows.storage/pickers.c
+@@ -1565,3 +1565,403 @@
+ };
+ 
+ IActivationFactory *file_open_picker_factory = &factory.IActivationFactory_iface;
++
++/* Microsoft.Windows.Storage.Pickers.FileSavePicker: the Windows App SDK's save
++ * picker, which Minecraft exports structures and worlds through. The UWP one
++ * of the same name is savepicker.c; they share the FileTypeChoices map and the
++ * host's save panel. SuggestedFolder is kept but the panel is not given it:
++ * the request to the host names a location, not a folder. */
++
++struct app_save_picker
++{
++    IFileSavePicker IFileSavePicker_iface;
++    LONG ref;
++    HWND hwnd;
++    PickerLocationId location;
++    HSTRING commit_button_text;
++    HSTRING default_extension;
++    HSTRING suggested_file_name;
++    HSTRING suggested_folder;
++    IMap_HSTRING_IVector_HSTRING *choices;
++};
++
++struct app_save_picker_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IFileSavePickerFactory IFileSavePickerFactory_iface;
++    LONG ref;
++};
++
++static inline struct app_save_picker *save_picker_from_iface( IFileSavePicker *iface )
++{
++    return CONTAINING_RECORD( iface, struct app_save_picker, IFileSavePicker_iface );
++}
++
++static HRESULT WINAPI save_picker_QueryInterface( IFileSavePicker *iface, REFIID iid, void **out )
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualGUID( iid, &IID_IUnknown ) && !IsEqualGUID( iid, &IID_IInspectable ) &&
++        !IsEqualGUID( iid, &IID_IAgileObject ) && !IsEqualGUID( iid, &IID_IFileSavePicker ))
++        return E_NOINTERFACE;
++    IFileSavePicker_AddRef( iface );
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI save_picker_AddRef( IFileSavePicker *iface )
++{
++    return InterlockedIncrement( &save_picker_from_iface( iface )->ref );
++}
++
++static ULONG WINAPI save_picker_Release( IFileSavePicker *iface )
++{
++    struct app_save_picker *picker = save_picker_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &picker->ref );
++    if (!ref)
++    {
++        WindowsDeleteString( picker->commit_button_text );
++        WindowsDeleteString( picker->default_extension );
++        WindowsDeleteString( picker->suggested_file_name );
++        WindowsDeleteString( picker->suggested_folder );
++        IMap_HSTRING_IVector_HSTRING_Release( picker->choices );
++        free( picker );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI save_picker_GetIids( IFileSavePicker *iface, ULONG *count, IID **iids )
++{
++    static const IID *values[] = {&IID_IFileSavePicker};
++    return get_iids( count, iids, ARRAY_SIZE(values), values );
++}
++
++static HRESULT WINAPI save_picker_GetRuntimeClassName( IFileSavePicker *iface, HSTRING *name )
++{
++    return get_runtime_class_name( RuntimeClass_Microsoft_Windows_Storage_Pickers_FileSavePicker, name );
++}
++
++static HRESULT WINAPI save_picker_GetTrustLevel( IFileSavePicker *iface, TrustLevel *level )
++{
++    return get_trust_level( level );
++}
++
++/* A string property; one with a NUL inside is refused, as on Windows. */
++static HRESULT save_picker_put_string( HSTRING *field, HSTRING value )
++{
++    const WCHAR *buffer;
++    UINT32 length, i;
++    HSTRING copy;
++    HRESULT hr;
++
++    buffer = WindowsGetStringRawBuffer( value, &length );
++    for (i = 0; i < length; ++i) if (!buffer[i]) return E_INVALIDARG;
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( *field );
++    *field = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_picker_get_SuggestedStartLocation( IFileSavePicker *iface, PickerLocationId *value )
++{
++    if (!value) return E_POINTER;
++    *value = save_picker_from_iface( iface )->location;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_picker_put_SuggestedStartLocation( IFileSavePicker *iface, PickerLocationId value )
++{
++    if (!valid_location( value )) return E_INVALIDARG;
++    save_picker_from_iface( iface )->location = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_picker_get_CommitButtonText( IFileSavePicker *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( save_picker_from_iface( iface )->commit_button_text, value );
++}
++
++static HRESULT WINAPI save_picker_put_CommitButtonText( IFileSavePicker *iface, HSTRING value )
++{
++    return save_picker_put_string( &save_picker_from_iface( iface )->commit_button_text, value );
++}
++
++static HRESULT WINAPI save_picker_get_FileTypeChoices( IFileSavePicker *iface, IMap_HSTRING_IVector_HSTRING **value )
++{
++    if (!value) return E_POINTER;
++    IMap_HSTRING_IVector_HSTRING_AddRef( *value = save_picker_from_iface( iface )->choices );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_picker_get_DefaultFileExtension( IFileSavePicker *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( save_picker_from_iface( iface )->default_extension, value );
++}
++
++static HRESULT WINAPI save_picker_put_DefaultFileExtension( IFileSavePicker *iface, HSTRING value )
++{
++    return save_picker_put_string( &save_picker_from_iface( iface )->default_extension, value );
++}
++
++static HRESULT WINAPI save_picker_get_SuggestedFileName( IFileSavePicker *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( save_picker_from_iface( iface )->suggested_file_name, value );
++}
++
++static HRESULT WINAPI save_picker_put_SuggestedFileName( IFileSavePicker *iface, HSTRING value )
++{
++    return save_picker_put_string( &save_picker_from_iface( iface )->suggested_file_name, value );
++}
++
++static HRESULT WINAPI save_picker_get_SuggestedFolder( IFileSavePicker *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( save_picker_from_iface( iface )->suggested_folder, value );
++}
++
++static HRESULT WINAPI save_picker_put_SuggestedFolder( IFileSavePicker *iface, HSTRING value )
++{
++    return save_picker_put_string( &save_picker_from_iface( iface )->suggested_folder, value );
++}
++
++/* The host's save panel. S_OK with no result is a dismissed panel. */
++static HRESULT show_save_panel( struct app_save_picker *picker, IPickFileResult **result )
++{
++    HSTRING *filters = NULL, first = NULL;
++    const WCHAR *extension;
++    WCHAR *paths = NULL;
++    UINT32 count = 0, selected = 0, length, i;
++    CRITICAL_SECTION cs;
++    BOOL canceled = FALSE;
++    HANDLE file;
++    HRESULT hr;
++
++    *result = NULL;
++    hr = type_choices_extensions( picker->choices, &filters, &count );
++    /* DefaultFileExtension, else the first extension of the first choice; the panel takes it without its dot. */
++    if (!WindowsIsStringEmpty( picker->default_extension )) first = picker->default_extension;
++    else if (count) first = filters[0];
++    extension = WindowsGetStringRawBuffer( first, &length );
++    while (length && (*extension == '*' || *extension == '.')) { extension++; length--; }
++    if (SUCCEEDED(hr))
++    {
++        InitializeCriticalSection( &cs );
++        hr = macos_pick( picker->hwnd, 2, picker->location, picker->commit_button_text,
++                         WindowsGetStringRawBuffer( picker->suggested_file_name, NULL ), extension,
++                         count, filters, &cs, &canceled, &paths, &selected );
++        DeleteCriticalSection( &cs );
++    }
++    if (SUCCEEDED(hr) && selected)
++    {
++        /* As Windows App SDK 1.8 does: an empty file where there is none, and a file there is left as it is. */
++        file = CreateFileW( paths, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++        if (file != INVALID_HANDLE_VALUE) CloseHandle( file );
++        hr = pick_file_result_create( paths, result );
++    }
++    for (i = 0; i < count; ++i) WindowsDeleteString( filters[i] );
++    free( filters );
++    free( paths );
++    return hr;
++}
++
++static HRESULT WINAPI save_picker_PickSaveFileAsync( IFileSavePicker *iface, IAsyncOperation_PickFileResult **out )
++{
++    struct file_picker_operation *operation;
++    IPickFileResult *result = NULL;
++    HRESULT hr;
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(operation = calloc( 1, sizeof(*operation) ))) return E_OUTOFMEMORY;
++    operation->IAsyncOperation_PickFileResult_iface.lpVtbl = &operation_vtbl;
++    operation->IAsyncInfo_iface.lpVtbl = &async_info_vtbl;
++    operation->ref = 1;
++    operation->status = Started;
++    operation->error = S_OK;
++    InitializeCriticalSectionEx( &operation->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO );
++    operation->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": file_picker_operation.cs");
++
++    /* As the open picker: the panel is answered on the caller's apartment, and the operation is handed back complete. */
++    hr = show_save_panel( save_picker_from_iface( iface ), &result );
++    operation_complete( operation, hr, result );
++    *out = &operation->IAsyncOperation_PickFileResult_iface;
++    return S_OK;
++}
++
++static const IFileSavePickerVtbl save_picker_vtbl =
++{
++    save_picker_QueryInterface,
++    save_picker_AddRef,
++    save_picker_Release,
++    save_picker_GetIids,
++    save_picker_GetRuntimeClassName,
++    save_picker_GetTrustLevel,
++    save_picker_get_SuggestedStartLocation,
++    save_picker_put_SuggestedStartLocation,
++    save_picker_get_CommitButtonText,
++    save_picker_put_CommitButtonText,
++    save_picker_get_FileTypeChoices,
++    save_picker_get_DefaultFileExtension,
++    save_picker_put_DefaultFileExtension,
++    save_picker_get_SuggestedFileName,
++    save_picker_put_SuggestedFileName,
++    save_picker_get_SuggestedFolder,
++    save_picker_put_SuggestedFolder,
++    save_picker_PickSaveFileAsync,
++};
++
++static HRESULT app_save_picker_create( WindowId window_id, IFileSavePicker **out )
++{
++    struct app_save_picker *picker;
++    HRESULT hr;
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(picker = calloc( 1, sizeof(*picker) ))) return E_OUTOFMEMORY;
++    picker->IFileSavePicker_iface.lpVtbl = &save_picker_vtbl;
++    picker->ref = 1;
++    picker->hwnd = (HWND)(ULONG_PTR)window_id.Value;
++    picker->location = PickerLocationId_Unspecified;
++    if (FAILED(hr = type_choices_map_create( &picker->choices )))
++    {
++        free( picker );
++        return hr;
++    }
++    *out = &picker->IFileSavePicker_iface;
++    return S_OK;
++}
++
++static inline struct app_save_picker_factory *save_factory_from_activation( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct app_save_picker_factory, IActivationFactory_iface );
++}
++
++static inline struct app_save_picker_factory *save_factory_from_picker_factory( IFileSavePickerFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct app_save_picker_factory, IFileSavePickerFactory_iface );
++}
++
++static HRESULT save_factory_query_interface( struct app_save_picker_factory *factory, REFIID iid, void **out )
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &factory->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IFileSavePickerFactory ))
++        *out = &factory->IFileSavePickerFactory_iface;
++    else
++        return E_NOINTERFACE;
++    InterlockedIncrement( &factory->ref );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_activation_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    return save_factory_query_interface( save_factory_from_activation( iface ), iid, out );
++}
++
++static ULONG WINAPI save_activation_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &save_factory_from_activation( iface )->ref );
++}
++
++static ULONG WINAPI save_activation_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &save_factory_from_activation( iface )->ref );
++}
++
++static HRESULT WINAPI save_activation_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    static const IID *values[] = {&IID_IActivationFactory, &IID_IFileSavePickerFactory};
++    return get_iids( count, iids, ARRAY_SIZE(values), values );
++}
++
++static HRESULT WINAPI save_activation_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return get_runtime_class_name( RuntimeClass_Microsoft_Windows_Storage_Pickers_FileSavePicker, name );
++}
++
++static HRESULT WINAPI save_activation_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    return get_trust_level( level );
++}
++
++/* The picker is made for a window: IFileSavePickerFactory.CreateInstance. */
++static HRESULT WINAPI save_activation_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    if (instance) *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl save_activation_vtbl =
++{
++    save_activation_QueryInterface,
++    save_activation_AddRef,
++    save_activation_Release,
++    save_activation_GetIids,
++    save_activation_GetRuntimeClassName,
++    save_activation_GetTrustLevel,
++    save_activation_ActivateInstance,
++};
++
++static HRESULT WINAPI save_factory_QueryInterface( IFileSavePickerFactory *iface, REFIID iid, void **out )
++{
++    return save_factory_query_interface( save_factory_from_picker_factory( iface ), iid, out );
++}
++
++static ULONG WINAPI save_factory_AddRef( IFileSavePickerFactory *iface )
++{
++    return InterlockedIncrement( &save_factory_from_picker_factory( iface )->ref );
++}
++
++static ULONG WINAPI save_factory_Release( IFileSavePickerFactory *iface )
++{
++    return InterlockedDecrement( &save_factory_from_picker_factory( iface )->ref );
++}
++
++static HRESULT WINAPI save_factory_GetIids( IFileSavePickerFactory *iface, ULONG *count, IID **iids )
++{
++    static const IID *values[] = {&IID_IActivationFactory, &IID_IFileSavePickerFactory};
++    return get_iids( count, iids, ARRAY_SIZE(values), values );
++}
++
++static HRESULT WINAPI save_factory_GetRuntimeClassName( IFileSavePickerFactory *iface, HSTRING *name )
++{
++    return get_runtime_class_name( RuntimeClass_Microsoft_Windows_Storage_Pickers_FileSavePicker, name );
++}
++
++static HRESULT WINAPI save_factory_GetTrustLevel( IFileSavePickerFactory *iface, TrustLevel *level )
++{
++    return get_trust_level( level );
++}
++
++static HRESULT WINAPI save_factory_CreateInstance( IFileSavePickerFactory *iface, WindowId window_id,
++                                                   IFileSavePicker **value )
++{
++    return app_save_picker_create( window_id, value );
++}
++
++static const IFileSavePickerFactoryVtbl save_factory_vtbl =
++{
++    save_factory_QueryInterface,
++    save_factory_AddRef,
++    save_factory_Release,
++    save_factory_GetIids,
++    save_factory_GetRuntimeClassName,
++    save_factory_GetTrustLevel,
++    save_factory_CreateInstance,
++};
++
++static struct app_save_picker_factory save_factory =
++{
++    {&save_activation_vtbl},
++    {&save_factory_vtbl},
++    1,
++};
++
++IActivationFactory *app_file_save_picker_factory = &save_factory.IActivationFactory_iface;
+--- a/dlls/windows.storage/private.h
++++ b/dlls/windows.storage/private.h
+@@ -60,7 +60,15 @@
+ extern IActivationFactory *file_save_picker_factory;
+ extern IActivationFactory *storage_file_factory;
+ extern const WCHAR *const file_save_picker_class_name;
++/* Microsoft.Windows.Storage.Pickers.FileSavePicker, the Windows App SDK's (pickers.c). */
++extern IActivationFactory *app_file_save_picker_factory;
+ 
++/* FileTypeChoices, shared by both save pickers (savepicker.c). The extensions
++ * of every choice, in the order inserted; the caller deletes each string and
++ * frees the array. */
++HRESULT type_choices_map_create( IMap_HSTRING_IVector_HSTRING **out );
++HRESULT type_choices_extensions( IMap_HSTRING_IVector_HSTRING *map, HSTRING **extensions, UINT32 *count );
++
+ HRESULT hstring_vector_create( IVector_HSTRING **out );
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+--- a/dlls/windows.storage/savepicker.c
++++ b/dlls/windows.storage/savepicker.c
+@@ -17,12 +17,11 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(storage);
+ 
+ /* main.c instantiates the GUIDs of every header private.h pulls in, and this
+- * is the one header it cannot include (see private.h), so the two this file
+- * uses are instantiated here, with the values widl computes for them. */
++ * is the one header it cannot include (see private.h), so the one only this
++ * file uses is instantiated here, with the value widl computes for it. The
++ * map's is in microsoft.windows.storage.pickers.h too, which main.c includes. */
+ const GUID IID___x_ABI_CWindows_CStorage_CPickers_CIFileSavePicker =
+     {0x3286ffcb, 0x617f, 0x4cc5, {0xaf, 0x6a, 0xb3, 0xfd, 0xf2, 0x9a, 0xd1, 0x45}};
+-const GUID IID___FIMap_2_HSTRING___FIVector_1_HSTRING =
+-    {0xe475ca9d, 0x6afb, 0x5992, {0x99, 0x3e, 0x53, 0xe6, 0xef, 0x7a, 0x9e, 0xcd}};
+ 
+ #define ASYNC_CLOSED ((AsyncStatus)4)
+ 
+@@ -366,8 +365,51 @@
+     choices->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": type_choices.cs");
+     *out = choices;
+     return S_OK;
++}
++
++HRESULT type_choices_map_create( IMap_HSTRING_IVector_HSTRING **out )
++{
++    struct type_choices *choices;
++    HRESULT hr;
++
++    *out = NULL;
++    if (SUCCEEDED(hr = type_choices_create( &choices ))) *out = &choices->IMap_HSTRING_IVector_HSTRING_iface;
++    return hr;
+ }
++
++HRESULT type_choices_extensions( IMap_HSTRING_IVector_HSTRING *map, HSTRING **extensions, UINT32 *count )
++{
++    struct type_choices *choices = choices_from_iface( map );
++    HSTRING *filters = NULL, *grown;
++    UINT32 capacity = 0, size, i, j;
++    HRESULT hr = S_OK;
+ 
++    *extensions = NULL;
++    *count = 0;
++    EnterCriticalSection( &choices->cs );
++    for (i = 0; i < choices->size; ++i)
++    {
++        IVector_HSTRING *values = choices->items[i].extensions;
++        if (FAILED(hr = IVector_HSTRING_get_Size( values, &size ))) break;
++        for (j = 0; j < size; ++j)
++        {
++            if (*count == capacity)
++            {
++                capacity = capacity ? capacity * 2 : 8;
++                if (capacity > 32768) { hr = E_INVALIDARG; break; }
++                if (!(grown = realloc( filters, capacity * sizeof(*filters) ))) { hr = E_OUTOFMEMORY; break; }
++                filters = grown;
++            }
++            if (FAILED(hr = IVector_HSTRING_GetAt( values, j, &filters[*count] ))) break;
++            ++*count;
++        }
++        if (FAILED(hr)) break;
++    }
++    LeaveCriticalSection( &choices->cs );
++    *extensions = filters;
++    return hr;
++}
++
+ /* Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *>. The
+  * dialog is modal and has been answered by the time the operation exists, so
+  * it is created complete, and a completion handler runs as soon as it is set:
+@@ -831,33 +873,14 @@
+ /* Snapshot the caller's extensions before showing the native panel. */
+ static HRESULT show_save_dialog( struct file_save_picker *picker, IStorageFile **file )
+ {
+-    HSTRING *filters = NULL, *grown;
++    HSTRING *filters = NULL;
+     WCHAR name[32768], *extension, *paths = NULL;
+-    UINT32 count = 0, capacity = 0, size, i, j, selected = 0;
++    UINT32 count = 0, i, selected = 0;
+     BOOL canceled = FALSE;
+-    HRESULT hr = S_OK;
++    HRESULT hr;
+ 
+     *file = NULL;
+-    EnterCriticalSection( &picker->choices->cs );
+-    for (i = 0; i < picker->choices->size; ++i)
+-    {
+-        IVector_HSTRING *values = picker->choices->items[i].extensions;
+-        if (FAILED(hr = IVector_HSTRING_get_Size( values, &size ))) break;
+-        for (j = 0; j < size; ++j)
+-        {
+-            if (count == capacity)
+-            {
+-                capacity = capacity ? capacity * 2 : 8;
+-                if (capacity > 32768) { hr = E_INVALIDARG; break; }
+-                if (!(grown = realloc( filters, capacity * sizeof(*filters) ))) { hr = E_OUTOFMEMORY; break; }
+-                filters = grown;
+-            }
+-            if (FAILED(hr = IVector_HSTRING_GetAt( values, j, &filters[count] ))) break;
+-            ++count;
+-        }
+-        if (FAILED(hr)) break;
+-    }
+-    LeaveCriticalSection( &picker->choices->cs );
++    hr = type_choices_extensions( &picker->choices->IMap_HSTRING_IVector_HSTRING_iface, &filters, &count );
+     extension = default_extension( picker );
+     initial_file_name( picker, name, ARRAY_SIZE(name) );
+     if (SUCCEEDED(hr))
+--- a/include/microsoft.windows.storage.pickers.idl
++++ b/include/microsoft.windows.storage.pickers.idl
+@@ -26,9 +26,12 @@
+ 
+     interface IFileOpenPicker;
+     interface IFileOpenPickerFactory;
++    interface IFileSavePicker;
++    interface IFileSavePickerFactory;
+     interface IPickFileResult;
+ 
+     runtimeclass FileOpenPicker;
++    runtimeclass FileSavePicker;
+     runtimeclass PickFileResult;
+ 
+     [contractversion(1.8)]
+@@ -42,6 +45,13 @@
+         interface Windows.Foundation.IAsyncOperation<Microsoft.Windows.Storage.Pickers.PickFileResult *>;
+         interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Foundation.Collections.IVectorView<Microsoft.Windows.Storage.Pickers.PickFileResult *> *>;
+         interface Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Microsoft.Windows.Storage.Pickers.PickFileResult *> *>;
++        /* FileSavePicker.FileTypeChoices, as in windows.storage.pickers.idl. */
++        interface Windows.Foundation.Collections.IVector<HSTRING>;
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
++        interface Windows.Foundation.Collections.IMap<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
+     }
+ 
+     [contract(Microsoft.Windows.Storage.Pickers.StoragePickersContract, 1.8)]
+@@ -125,4 +135,49 @@
+     {
+         [default] interface Microsoft.Windows.Storage.Pickers.IFileOpenPicker;
+     }
++
++    /* The interface IDs are the ones Windows App SDK 1.8's Microsoft.WindowsAppRuntime.dll answers to. */
++    [
++        contract(Microsoft.Windows.Storage.Pickers.StoragePickersContract, 1.8),
++        exclusiveto(Microsoft.Windows.Storage.Pickers.FileSavePicker),
++        uuid(79f1f4df-741b-59b2-aa06-fe9ac817b7dd)
++    ]
++    interface IFileSavePicker : IInspectable
++    {
++        [propget] HRESULT SuggestedStartLocation([out, retval] Microsoft.Windows.Storage.Pickers.PickerLocationId *value);
++        [propput] HRESULT SuggestedStartLocation([in] Microsoft.Windows.Storage.Pickers.PickerLocationId value);
++        [propget] HRESULT CommitButtonText([out, retval] HSTRING *value);
++        [propput] HRESULT CommitButtonText([in] HSTRING value);
++        [propget] HRESULT FileTypeChoices([out, retval] Windows.Foundation.Collections.IMap<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> **value);
++        [propget] HRESULT DefaultFileExtension([out, retval] HSTRING *value);
++        [propput] HRESULT DefaultFileExtension([in] HSTRING value);
++        [propget] HRESULT SuggestedFileName([out, retval] HSTRING *value);
++        [propput] HRESULT SuggestedFileName([in] HSTRING value);
++        [propget] HRESULT SuggestedFolder([out, retval] HSTRING *value);
++        [propput] HRESULT SuggestedFolder([in] HSTRING value);
++        HRESULT PickSaveFileAsync([out, retval] Windows.Foundation.IAsyncOperation<Microsoft.Windows.Storage.Pickers.PickFileResult *> **operation);
++    }
++
++    [
++        contract(Microsoft.Windows.Storage.Pickers.StoragePickersContract, 1.8),
++        exclusiveto(Microsoft.Windows.Storage.Pickers.FileSavePicker),
++        uuid(2e256696-30b6-5a05-a8f5-c752db6dd268)
++    ]
++    interface IFileSavePickerFactory : IInspectable
++    {
++        HRESULT CreateInstance([in] Microsoft.UI.WindowId window_id,
++                               [out, retval] Microsoft.Windows.Storage.Pickers.FileSavePicker **value);
++    }
++
++    [
++        activatable(Microsoft.Windows.Storage.Pickers.IFileSavePickerFactory,
++                    Microsoft.Windows.Storage.Pickers.StoragePickersContract, 1.8),
++        contract(Microsoft.Windows.Storage.Pickers.StoragePickersContract, 1.8),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass FileSavePicker
++    {
++        [default] interface Microsoft.Windows.Storage.Pickers.IFileSavePicker;
++    }
+ }

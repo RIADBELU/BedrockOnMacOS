@@ -16,7 +16,7 @@ before applying the selected runtime's policy, including when selecting GPTK 3.
 
 ## Current Settings control (0.6.4)
 
-Settings → Display & Performance → Use Metal 3 fallback saves an explicit
+Settings → Runtime → GPTK 4 settings → Use Metal 3 fallback saves an explicit
 `metal3Fallback` Boolean in the selected profile. Without an explicit choice,
 macOS 27 and later default to Metal 3; older systems keep their native behavior.
 Turning the fallback off on Golden Gate selects Metal 4. Turning it on sets

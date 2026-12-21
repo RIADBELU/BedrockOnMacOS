@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BedrockDashboard: View {
     @EnvironmentObject private var model: LauncherModel
+    @State private var joiningServer = false
     let navigate: (LauncherPage) -> Void
     @State var selectedNews: NewsArticle? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -43,6 +44,8 @@ struct BedrockDashboard: View {
                     Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 }
+                // the 3840×1200 banner reaches past its clipped frame for clicks, over the sidebar: it is decorative
+                .allowsHitTesting(false)
                 if edition == "preview" { LauncherTheme.blue.opacity(0.35) }
             } else if !model.selectedPath.isEmpty, LauncherImages.gameArtworkPath(model.selectedPath) != nil {
                 MinecraftArtwork(buildPath: model.selectedPath, violet: edition == "preview")
@@ -50,14 +53,14 @@ struct BedrockDashboard: View {
                 GeometryReader { geometry in
                     Image(nsImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                }
+                }.allowsHitTesting(false)
             } else {
                 MinecraftArtwork(violet: edition == "preview")
             }
             LinearGradient(colors: [.black.opacity(0.35), .clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
             VStack(spacing: 10) {
-                if edition == "uwp" {
-                    Text("WINDOWS 10 EDITION").font(.system(size: 13, weight: .heavy)).tracking(2)
+                if edition == "uwp" || edition == "ios" {
+                    Text(edition == "ios" ? "iOS EDITION" : "WINDOWS 10 EDITION").font(.system(size: 13, weight: .heavy)).tracking(2)
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.black.opacity(0.45))
                 }
                 BuildWordmark(edition: edition).frame(maxWidth: 440, maxHeight: 110)
@@ -79,19 +82,38 @@ struct BedrockDashboard: View {
                 if let progress = model.buildDownload {
                     BuildDownloadIndicator(progress: progress)
                         .frame(width: 236, height: 52).background(LauncherTheme.header, in: RoundedRectangle(cornerRadius: 3))
+                } else if model.running {
+                    // The game is open: Play becomes Stop (Cmd+Opt+Q), red whatever the theme
+                    Button(action: model.quitGame) {
+                        Text("STOP").frame(width: 236, height: 52)
+                    }.buttonStyle(PlayButtonStyle(stop: true))
+                        .help("Stop Minecraft now (Cmd+Opt+Q)")
+                } else if model.canCancelLaunch(nil) || model.cancellingLaunch(nil) {
+                    // waiting on the launch: Play becomes a red Cancel
+                    LaunchCancelButton(cancelling: model.cancellingLaunch(nil), status: model.status, large: true,
+                                       action: model.cancelLaunch)
                 } else {
                     Button(action: model.play) {
                         HStack(spacing: 10) {
-                            if model.busy && !model.running {
+                            if model.busy {
                                 LauncherProgressRing(symbol: "play.fill", tint: .white, size: 20)
                             }
-                            Text(model.running ? "PLAYING" : model.busy ? (model.status.hasPrefix("Starting") ? "STARTING" : "PREPARING") : "PLAY")
+                            Text(model.closingGame(nil) ? "CLOSING…" : model.busy ? (model.status.hasPrefix("Starting") ? "STARTING" : "PREPARING") : "PLAY")
                         }.frame(width: 236, height: 52)
                     }.buttonStyle(PlayButtonStyle())
                         .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
-                        .help(model.selectedBuild == nil ? "Install a Minecraft build to play" : "Launch the selected Minecraft build")
+                        .help(model.selectedBuild == nil ? "Install a Minecraft build to play" : model.lockReason ?? "Launch the selected Minecraft build")
                         .keyboardShortcut(.defaultAction)
                 }
+                // The Editor is a Windows Bedrock tool: not offered for an iOS edition build.
+                if model.selectedBuild?.edition != "ios" {
+                Button { joiningServer = true } label: {
+                    Image(systemName: "server.rack").font(.system(size: 15, weight: .semibold)).frame(width: 46, height: 52)
+                }.buttonStyle(PlayButtonStyle())
+                    .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
+                    .accessibilityLabel("Join Server")
+                    .help("Join a server: Minecraft starts and joins it once it's in")
+                    .sheet(isPresented: $joiningServer) { BedrockJoinServerSheet().environmentObject(model) }
                 Button(action: model.openEditor) {
                     Group {
                         // 2 points per pixel keeps the 8×8 pencil sharp
@@ -103,6 +125,7 @@ struct BedrockDashboard: View {
                     .disabled(!model.canOperate || model.selectedProfile == nil || model.selectedBuild == nil)
                     .accessibilityLabel("The Editor")
                     .help(model.selectedBuild == nil ? "Install a Minecraft build to use The Editor" : "Launch The Editor with the selected Minecraft build")
+                }
             }
             HStack(spacing: 10) {
                 VStack(alignment: .trailing, spacing: 2) {

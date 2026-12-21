@@ -134,16 +134,22 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn('Downloaded:', output.getvalue())
 
     def test_authentication_failure_even_with_zero_exit_never_prepares_runtime(self):
-        for code in (0, 101):
+        # A failed exit forgets the refused Store session. store_forget is always replaced here: the real one deletes
+        # the default Store sign-in from the Keychain of whoever runs the tests.
+        for code, forgotten, message in ((0, True, 'Open Microsoft Store sign-in'),
+                                         (101, True, 'expired sign-in was removed: choose Play again'),
+                                         (101, False, 'Open Microsoft Store sign-in')):
             def download(command, *, on_line, **kwargs):
                 on_line('Failed to authenticate Xbox user: reqwest::Error { kind: Status(400, None) }\n')
                 return code
-            with self.subTest(code=code), \
+            with self.subTest(code=code, forgotten=forgotten), \
                     patch.object(service, 'ARTIFACTS', self.path.parent), \
+                    patch.object(service.accounts, 'store_forget', return_value=forgotten) as forget, \
                     patch.object(service, 'run_streamed', side_effect=download) as run, \
                     contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaisesRegex(RuntimeError, 'Open Microsoft Store sign-in'):
+                with self.assertRaisesRegex(RuntimeError, message):
                     service.install_build('release', 'latest', self.path.parent, 'mcsoda-x64', 'd3dmetal', {})
+            self.assertEqual(forget.call_count, 1 if code else 0)
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][1], 'streaming')
 
@@ -186,6 +192,18 @@ class LauncherTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, 'download failed'):
                 service.acquire_build('product', self.path.parent, {})
+
+    def test_a_full_device_group_says_so_with_the_page_to_remove_one(self):
+        def download(command, *, on_line, **kwargs):
+            on_line('Error: not entitled to this content: Device group is full, please remove a device\n')
+            return 1
+        with patch.object(service, 'ARTIFACTS', self.path.parent), \
+                patch.object(service, 'run_streamed', side_effect=download), \
+                patch.object(service, 'game_record') as verify, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'Too many devices.*account.microsoft.com/devices/content'):
+                service.download_build('release', 'latest', {})
+        verify.assert_not_called()
 
     def test_zero_exit_after_disk_space_failure_does_not_reach_verification(self):
         def download(command, *, on_line, **kwargs):
@@ -253,6 +271,34 @@ class LauncherTests(unittest.TestCase):
             destination = service.download_build('release', 'latest', {}, side_by_side=True)
         self.assertEqual(destination, existing)
         self.assertEqual(list(existing.parent.iterdir()), [existing])
+
+    def test_latest_that_is_already_installed_says_microsoft_still_offers_it(self):
+        existing = self.path.parent / 'games/release/existing'
+        existing.mkdir(parents=True)
+        record = {'path': str(existing), 'version': '1.26.63.1', 'edition': 'release'}
+        for version, expected in (('latest', [{'type': 'already-latest', 'version': '1.26.63.1'}]), ('1.26.63.1', [])):
+            with self.subTest(version=version), \
+                    patch.object(service, 'ARTIFACTS', self.path.parent), \
+                    patch.object(service, 'catalogue', return_value=[{'version': version, 'urls': ['https://example.test/build.msixvc']}]), \
+                    patch.object(service, 'run_streamed', return_value=0), \
+                    patch.object(service, 'game_record', return_value=record), \
+                    patch.object(service, 'installed_games', return_value=[record]), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(service.download_build('release', version, {}, side_by_side=True), existing)
+            events = [json.loads(line) for line in output.getvalue().splitlines() if line.startswith('{')]
+            self.assertEqual([event for event in events if event['type'] == 'already-latest'], expected)
+
+    def test_rejected_latest_lookup_does_not_send_players_to_the_community_list_first(self):
+        def download(command, *, on_line, **kwargs):
+            on_line('Failed to authenticate Xbox user: reqwest::Error { kind: Status(400, None) }\n')
+            return 0
+        with patch.object(service, 'ARTIFACTS', self.path.parent), \
+                patch.object(service, 'run_streamed', side_effect=download), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError) as raised:
+                service.download_build('release', 'latest', {})
+        self.assertIn('community index', str(raised.exception))
+        self.assertNotIn('Choose a numbered version', str(raised.exception))
 
     def test_profile_update_reports_exact_manifest_build_only_after_runtime_success(self):
         destination = self.path.parent / 'games/release/build-fixture'
@@ -447,6 +493,22 @@ class LauncherTests(unittest.TestCase):
         builds = service.indexed_versions({'release': {'1.26.1.0': candidates, '../escape': [valid]}}, 'release')
         self.assertEqual(builds, [{'version': '1.26.1.0', 'urls': [valid]}])
 
+    def test_catalogue_says_when_it_was_fetched_and_when_the_saved_copy_stands_in(self):
+        valid = f'http://assets1.xboxlive.com/path/{service.PRODUCTS["release"][1]}/build.msixvc'
+        index = json.dumps({'release': {'1.26.70.3': [valid]}}).encode()
+        cache = self.path.parent / 'launcher/catalogue.json'
+        with patch.object(service, 'ARTIFACTS', self.path.parent), \
+                patch.object(service.urllib.request, 'urlopen', return_value=contextlib.nullcontext(io.BytesIO(index))):
+            fresh = service.catalogue_status('release')
+        self.assertEqual((fresh['builds'][0]['version'], fresh['stale']), ('1.26.70.3', False))
+        self.assertEqual(fresh['fetchedAt'], cache.stat().st_mtime)
+        os.utime(cache, (1_700_000_000, 1_700_000_000))
+        with patch.object(service, 'ARTIFACTS', self.path.parent), \
+                patch.object(service.urllib.request, 'urlopen', side_effect=OSError('offline')):
+            saved = service.catalogue_status('release')
+            self.assertEqual(service.catalogue('release'), saved['builds'])
+        self.assertEqual((saved['builds'], saved['fetchedAt'], saved['stale']), (fresh['builds'], 1_700_000_000, True))
+
     def test_incomplete_or_cacheless_game_is_not_playable(self):
         folder = self.path.parent
         (folder / 'Minecraft.Windows.exe').write_bytes(b'ciphertext')
@@ -524,17 +586,21 @@ class LauncherTests(unittest.TestCase):
     def test_fresh_profile_setup_runs_before_xbox_preparation_and_is_reused(self):
         prefix = self.path.parent / 'fresh-profile'
         events = []
+        achievement_options = []
         def setup(command, **kwargs):
             events.append('setup')
             self.assertIn('--setup-only', command)
             self.assertEqual(command[command.index('--prefix') + 1], str(prefix.resolve()))
             prefix.mkdir(parents=True)
             (prefix / 'system.reg').write_text('prepared')
-        def prepare(*args):
+        def prepare(*args, achievements=False):
             self.assertTrue((prefix / 'system.reg').is_file())
+            achievement_options.append(achievements)
             events.append('xbox')
             return {}, False
         with patch.object(service, 'DATA', self.path.parent), \
+                patch.object(service.game_events, 'achievements_enabled', return_value=True), \
+                patch.object(service.accounts, 'resolve', return_value='default'), \
                 patch.object(service, 'find_profile', return_value={'prefixes': {'mcsoda-x64': str(prefix)}}), \
                 patch.object(service, 'game_running', return_value=False), \
                 patch.object(service.accounts, 'store_scope', return_value='default'), \
@@ -550,6 +616,7 @@ class LauncherTests(unittest.TestCase):
             service.main()
             service.main()
         self.assertEqual(events, ['setup', 'xbox', 'launch', 'xbox', 'launch'])
+        self.assertEqual(achievement_options, [True, True])
         runtime_setup.assert_called_once()
 
     def test_missing_rosetta_stops_install_before_download_or_account_work(self):
@@ -583,6 +650,71 @@ class LauncherTests(unittest.TestCase):
         prepare.assert_not_called()
         launch.assert_not_called()
 
+
+    def test_repair_windows_environment_backs_up_then_rebuilds_then_sets_up_without_sign_out(self):
+        events = []
+        with patch.object(service, 'DATA', self.path.parent), \
+                patch.object(service, 'find_profile', return_value={'prefixes': {'mcsoda-x64': str(self.path.parent)}}), \
+                patch.object(service, 'game_running', return_value=False), \
+                patch.object(service.accounts, 'store_scope', return_value='default'), \
+                patch.object(service.accounts, 'scope_environment', return_value={}), \
+                patch.object(service, 'game_record', return_value={'edition': 'release'}), \
+                patch.object(service.graphics_backend, 'require_supported', return_value='d3dmetal'), \
+                patch.object(service.lifecycle, 'repair_backup', side_effect=lambda *a, **k: events.append('backup')), \
+                patch.object(service.launcher_engine, 'clear', side_effect=lambda *a, **k: events.append(('clear', k)) or True), \
+                patch.object(service.xbox, 'sign_out') as sign_out, \
+                patch.object(service, 'run_streamed', side_effect=lambda command, **k: events.append(command[-1])), \
+                patch.object(sys, 'argv', ['launcher_service', 'repair', '--rebuild-windows', '--game-dir', str(self.path.parent)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            service.main()
+        self.assertEqual(events, ['backup', ('clear', {'backup': False}), '--setup-only'])
+        sign_out.assert_not_called()
+
+    def test_play_runs_a_pending_windows_update_before_xbox_credentials_go_into_the_prefix(self):
+        (self.path.parent / 'system.reg').write_text('prepared prefix')
+        events = []
+        with patch.object(service, 'DATA', self.path.parent), \
+                patch.object(service, 'find_profile', return_value={'prefixes': {'mcsoda-x64': str(self.path.parent)}}), \
+                patch.object(service, 'game_running', return_value=False), \
+                patch.object(service.accounts, 'store_scope', return_value='default'), \
+                patch.object(service.accounts, 'scope_environment', return_value={}), \
+                patch.object(service, 'launch_check', return_value={'ready': True}), \
+                patch.object(service, 'game_record', return_value={'edition': 'release'}), \
+                patch.object(service.graphics_backend, 'require_supported', return_value='d3dmetal'), \
+                patch.object(service.launcher_engine, 'needs_setup', side_effect=[True, False]), \
+                patch.object(service, 'run_streamed', side_effect=lambda command, **k: events.append(command[-1])), \
+                patch.object(service.xbox, 'prepare_launch', side_effect=lambda *a, **k: events.append('xbox') or ({}, False)), \
+                patch.object(service.runtime_compat, 'enabled', return_value=False), \
+                patch.object(service.runtime_compat, 'launch', side_effect=lambda *a, **k: events.append('launch')), \
+                patch.object(sys, 'argv', ['launcher_service', 'play', '--game-dir', str(self.path.parent)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            service.main()
+            service.main()
+        self.assertEqual(events, ['--setup-only', 'xbox', 'launch', 'xbox', 'launch'])
+
+    def test_a_translocated_app_is_refused_with_what_to_do(self):
+        translocated = Path('/private/var/folders/ab/AppTranslocation/0A1B/d/Blockintosh.app/Contents/Resources/backend')
+        import launcher_requirements
+        with self.assertRaisesRegex(RuntimeError, 'Move Blockintosh to Applications'):
+            launcher_requirements.require_installed_location(translocated)
+        launcher_requirements.require_installed_location(Path('/Applications/Blockintosh.app/Contents/Resources/backend'))
+        with patch.object(service, 'require_installed_location', side_effect=RuntimeError('moved')):
+            with self.assertRaisesRegex(RuntimeError, 'moved'):
+                service.require_runtime('mcsoda-x64', 'd3dmetal')
+
+    def test_a_failed_operation_ends_with_a_plain_failure_line(self):
+        for error, expected in ((RuntimeError('Rosetta 2 is required to run Minecraft.'),
+                                 ('rosetta-missing', 'install-rosetta', 1)),
+                                (subprocess.CalledProcessError(53, ['launch']), ('windows-environment', 'repair-windows', 53))):
+            def main():
+                print('wine: could not load kernel32.dll, status c0000135', flush=True)
+                raise error
+            with self.subTest(error=error), patch.object(service, 'main', side_effect=main), \
+                    contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as errors:
+                code = service.cli()
+            reported = json.loads(output.getvalue().splitlines()[-1])
+            self.assertEqual((reported['type'], reported['class'], reported['action'], code), ('failure', *expected))
+            self.assertTrue(errors.getvalue())
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,8 +2,12 @@ import SwiftUI
 
 enum LauncherPage: String, CaseIterable, Identifiable {
     case play = "Play", builds = "Builds", mods = "Add-ons", profiles = "Profiles", accounts = "Accounts", worlds = "Worlds", settings = "Settings", activity = "Activity"
+    /// The selected game's own settings, the last of its tabs; .settings is the launcher's, for every game
+    case gameSettings = "Game Settings"
+    /// Java Edition's resource packs and shader packs (JavaContentPage); Bedrock has neither
+    case resourcePacks = "Resource Packs", shaders = "Shader Packs"
     var id: String { rawValue }
-    var symbol: String { switch self { case .play: "gamecontroller"; case .builds: "doc.text"; case .mods: "shippingbox"; case .profiles: "square.stack.3d.up"; case .accounts: "person.2"; case .worlds: "globe.americas"; case .settings: "gearshape"; case .activity: "terminal" } }
+    var symbol: String { switch self { case .play: "gamecontroller"; case .builds: "doc.text"; case .mods: "shippingbox"; case .profiles: "square.stack.3d.up"; case .accounts: "person.2"; case .worlds: "globe.americas"; case .settings: "gearshape"; case .gameSettings: "slider.horizontal.3"; case .activity: "terminal"; case .resourcePacks: "paintpalette"; case .shaders: "sparkles" } }
 }
 
 /// The launcher's page navigation, for the Navigate menu. A closure can't be compared, so SwiftUI would treat every
@@ -29,6 +33,12 @@ extension FocusedValues {
 struct LauncherView: View {
     @EnvironmentObject private var model: LauncherModel
     @State private var page: LauncherPage = .play
+    /// Development builds only: BOM_OPEN_PAGE opens the launcher on a page (a page name, or "ios" for Install a
+    /// build with the iOS edition chosen), for checking a page without clicking to it.
+    static var developmentPage: LauncherPage? {
+        guard !LauncherRelease.isPackaged, let name = ProcessInfo.processInfo.environment["BOM_OPEN_PAGE"]?.lowercased() else { return nil }
+        return name == "ios" ? .builds : LauncherPage.allCases.first { $0.rawValue.lowercased() == name }
+    }
     // The sidebar's game: Bedrock, or the Dungeons slots (LauncherGame)
     @State private var game: LauncherGame = .bedrock
     private let wallpaperImage: NSImage?
@@ -39,29 +49,60 @@ struct LauncherView: View {
     // The theme (LauncherAccent): changing it redraws the window in the new accent, on the same page.
     @AppStorage(LauncherAccent.key) private var accentName = LauncherAccent.green.rawValue
     @AppStorage(LauncherGlass.key) private var glass = false
-    // The classic Blockintosh look (Settings, App & Storage) instead of the Minecraft Launcher layout.
+    // The classic Blockintosh look (General settings, App & Storage) instead of the Minecraft Launcher layout.
     @AppStorage(LauncherLook.key) private var classic = false
     private var accent: Color { classic ? LauncherTheme.mint : LauncherAccent(rawValue: accentName)?.text ?? LauncherTheme.mint }
 
-    init(initialPage: LauncherPage = .play, initialGame: LauncherGame = .bedrock, wallpaperImage: NSImage? = nil) {
-        _page = State(initialValue: initialPage)
-        _game = State(initialValue: initialGame)
+    /// Where the launcher was when it was last used: its game in the sidebar and that game's tab (or a launcher page).
+    static let lastGameKey = "lastGame", lastPageKey = "lastPage"
+    static func pages(of game: LauncherGame) -> [LauncherPage] {
+        game.tabs + LauncherPage.launcherPages
+    }
+    /// The game and page the launcher opens on: Bedrock Edition's Play the first time, though Java Edition is listed
+    /// above it, and after that wherever it was left. Activity is a launch's page, not one to come back to.
+    static func remembered(defaults: UserDefaults = .standard) -> (game: LauncherGame, page: LauncherPage) {
+        let game = defaults.string(forKey: lastGameKey).flatMap(LauncherGame.init(rawValue:)) ?? .bedrock
+        let page = defaults.string(forKey: lastPageKey).flatMap(LauncherPage.init(rawValue:)) ?? .play
+        return (game, page != .activity && pages(of: game).contains(page) ? page : .play)
+    }
+
+    init(initialPage: LauncherPage? = nil, initialGame: LauncherGame? = nil, wallpaperImage: NSImage? = nil) {
+        let remembered = Self.remembered()
+        _page = State(initialValue: Self.developmentPage ?? initialPage ?? (initialGame == nil ? remembered.page : .play))
+        _game = State(initialValue: initialGame ?? remembered.game)
         self.wallpaperImage = wallpaperImage
     }
 
     var body: some View {
         layout
         .ignoresSafeArea()
+        // a page's panel over the whole window: the rails and header dim with the page (LauncherWindowModalKey)
+        .launcherWindowModalHost()
         // the Minecraft Launcher's look is a dark one; the classic look follows the system's appearance
         .preferredColorScheme(classic ? nil : .dark)
         .tint(accent)
         .foregroundStyle(LauncherTheme.text)
         .buttonStyle(LauncherButtonStyle())
+        // a click on the launcher while another app (often the game's Wine, just closed) is in front presses what it
+        // lands on, rather than only bringing the window forward
+        .allowsWindowActivationEvents(true)
 
         .focusedSceneValue(\.launcherNavigation, model.onboardingPresented ? nil :
                             LauncherNavigation(classic: classic, reduceMotion: reduceMotion, navigate: navigate))
-        .onAppear { if model.directLaunch { page = .activity }; model.discordPage = page.rawValue }
-        .onChange(of: page) { model.discordPage = page.rawValue }
+        .onAppear {
+            if model.directLaunch { page = .activity }
+            if Self.developmentPage != nil, ProcessInfo.processInfo.environment["BOM_OPEN_PAGE"]?.lowercased() == "ios" { model.iosSelected = true }
+            model.discordPage = page.rawValue
+            model.discordGame = game.rawValue
+        }
+        .onChange(of: page) {
+            model.discordPage = page.rawValue
+            UserDefaults.standard.set(page.rawValue, forKey: Self.lastPageKey)
+        }
+        .onChange(of: game) {
+            model.discordGame = game.rawValue
+            UserDefaults.standard.set(game.rawValue, forKey: Self.lastGameKey)
+        }
         .onAppear { LauncherControllerNavigation.shared.start() }
         // LB / RB on a controller: the previous or next page
         .onReceive(NotificationCenter.default.publisher(for: .launcherControllerPage)) { note in
@@ -73,12 +114,25 @@ struct LauncherView: View {
         .task { await model.refresh(); await model.refreshAccountPictures() }
         .task(id: notificationContext) { await model.watchNotifications() }
         .alert("Launcher", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-            Button("OK") { model.error = nil }
-        } message: { Text(model.error ?? "") }
+            // a failure the player can fix: the one thing to do about it, and the operation's output beside OK
+            if let advice = model.errorAdvice {
+                if let action = advice.action {
+                    Button(action.title) { model.error = nil; perform(action) }
+                }
+                Button("Show Details") { model.error = nil; navigate(.activity) }
+            }
+            Button("OK", role: .cancel) { model.error = nil }
+        } message: { Text(model.errorAdvice?.message ?? model.error ?? "") }
         .alert("Microsoft Store sign-in required", isPresented: Binding(get: { model.storeLaunchPrompt != nil }, set: { if !$0 { model.storeLaunchPrompt = nil } }), presenting: model.storeLaunchPrompt) { prompt in
             Button("Sign in to Microsoft Store") { model.signInForLaunch(prompt) }
             Button("Cancel", role: .cancel) {}
         } message: { prompt in Text(prompt.message) }
+        .alert(model.buildSwitchOffer.map { "Use Minecraft \($0.build.version) for \($0.profileName)?" } ?? "",
+               isPresented: Binding(get: { model.buildSwitchOffer != nil }, set: { if !$0 { model.buildSwitchOffer = nil } }),
+               presenting: model.buildSwitchOffer) { offer in
+            Button("Use \(offer.build.version)") { model.acceptBuildSwitch(offer) }
+            Button("Not now", role: .cancel) {}
+        } message: { offer in Text(offer.message) }
         .sheet(isPresented: $model.arkeSettingsWarningPresented) {
             ArkeSettingsWarningSheet(profileName: model.selectedProfileName,
                                      finish: model.completeArkeSettingsChange)
@@ -139,12 +193,14 @@ struct LauncherView: View {
                     HStack(spacing: 0) {
                         LauncherSidebar(page: page, game: game, select: selectGame, navigate: navigate)
                         VStack(spacing: 0) {
-                            LauncherHeader(page: page, game: game, navigate: navigate)
-                            ZStack {
+                            // Above the page for drawing and clicks: clipping is only visual, and a page taller than a
+                            // short window would otherwise take the tabs' clicks.
+                            LauncherHeader(page: page, game: game, navigate: navigate).zIndex(1)
+                            ZStack(alignment: .top) {
                                 pageContent
                                     .id(page.rawValue + ":" + game.rawValue)
                                     .launcherTransition()
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             }
                             .clipped()
                         }
@@ -170,10 +226,25 @@ struct LauncherView: View {
         withTransaction(transaction) { page = destination }
     }
 
-    /// The pages of the selected game, then the launcher's own: all of them for Bedrock, Play and Mods for a Dungeons
-    /// game, Play alone for Legends. The classic look's rail shows these, and a controller's LB / RB steps through them.
+    /// A failure alert's button (FailureAdvice.swift)
+    private func perform(_ action: FailureAction) {
+        switch action {
+        case .storeSignIn: model.signInStore(profile: model.selectedProfileID)
+        case .xboxSignIn: navigate(.accounts)
+        case .installRosetta: model.onboardingPresented = true   // its Rosetta step, with Apple's licence
+        // after the alert has gone: Repair asks first in an alert of its own
+        case .repairWindows: DispatchQueue.main.async { model.repairWindowsEnvironment() }
+        case .reinstallBuild: navigate(.builds)
+        case .runtimeSettings:
+            if game == .java { game = .bedrock }   // Java Edition has no Wine runtime
+            navigate(.gameSettings)
+        case .manageDevices: NSWorkspace.shared.open(FailureAdvice.devicesPage)
+        }
+    }
+
+    /// The pages of the selected game, its tabs, then the launcher's own. The classic look's rail shows these, and a controller's LB / RB steps through them.
     private var visiblePages: [LauncherPage] {
-        game == .bedrock ? LauncherPage.allCases : game.tabs + LauncherPage.launcherPages
+        Self.pages(of: game)
     }
 
     /// A game in the sidebar (or the classic rail): its Play tab (a game keeps the tab it was on when chosen again).
@@ -188,12 +259,26 @@ struct LauncherView: View {
     }
 
     @ViewBuilder private var pageContent: some View {
-        if game.hasMods && page == .mods {
+        if page == .gameSettings {
+            GameSettingsPage(navigate: navigate).environmentObject(model).environment(\.launcherGame, game).id(game)
+        } else if game == .java && page.isGameTab {
+            switch page {
+            case .builds: JavaInstallationsPage().environmentObject(model)
+            case .mods: JavaContentPage(kind: "mod", navigate: navigate).environmentObject(model).id("mod")
+            case .resourcePacks: JavaContentPage(kind: "resourcepack", navigate: navigate).environmentObject(model).id("resourcepack")
+            case .shaders: JavaContentPage(kind: "shader", navigate: navigate).environmentObject(model).id("shader")
+            default:
+                if classic { ClassicJavaPage(navigate: navigate).environmentObject(model) }
+                else { JavaPlayPage(navigate: navigate).environmentObject(model) }
+            }
+        } else if game.hasMods && page == .mods {
             DungeonsModsPage(game: game).environmentObject(model)
+        } else if game.managesInstallation && page == .builds {
+            GameInstallationPage(game: game, navigate: navigate).environmentObject(model)
         } else if classic && game != .bedrock && page == .play {
             ClassicGamePage(game: game, navigate: navigate).environmentObject(model)
         } else if game != .bedrock && page.isGameTab {
-            GameSlotPage(game: game).environmentObject(model)
+            GameSlotPage(game: game, navigate: navigate).environmentObject(model)
         } else {
             pageSwitch
         }
@@ -209,8 +294,9 @@ struct LauncherView: View {
         case .profiles: ProfilesPage().environmentObject(model)
         case .accounts: AccountsPage().environmentObject(model)
         case .worlds: WorldsPage().environmentObject(model)
-        case .settings: SettingsPage().environmentObject(model).environment(\.launcherGame, game)
+        case .settings: SettingsPage().environmentObject(model)
         case .activity: ActivityPage().environmentObject(model)
+        case .shaders, .resourcePacks, .gameSettings: Color.clear
         }
     }
 
@@ -263,7 +349,7 @@ struct LauncherView: View {
     private func railButton(_ item: LauncherPage) -> some View {
         // a Dungeons game's Add-ons are its Mods
         let title = item.isGameTab ? game.tabTitle(item) : item.tabTitle
-        let symbol = item == .mods && game.hasMods ? "hammer" : item.symbol
+        let symbol = item == .mods && game.hasMods ? "hammer" : item == .builds && game.managesInstallation ? "externaldrive" : item.symbol
         return Button { navigate(item) } label: {
             ZStack {
                 Circle().fill(LauncherTheme.surface)
@@ -288,9 +374,12 @@ struct LauncherView: View {
             // the games, where the profiles were (profiles switch from the Play page and Profiles)
             gameSwitcher
             Spacer(minLength: 60)
-            Text(LauncherRelease.label).font(.system(size: 8, weight: .medium, design: .monospaced))
+            // version over build: the 100pt rail is too narrow for both on one readable line
+            Text(LauncherRelease.label.replacingOccurrences(of: " · ", with: "\n"))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .multilineTextAlignment(.center).lineSpacing(2)
                 .foregroundStyle(LauncherTheme.muted).padding(.bottom, 26)
-                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
+                .lineLimit(2).minimumScaleFactor(0.8).padding(.horizontal, 6)
         }.frame(width: 100).frame(maxHeight: .infinity)
             .background(LauncherTheme.rail)
             .overlay(alignment: .leading) { Rectangle().fill(LauncherTheme.text.opacity(0.075)).frame(width: 1) }

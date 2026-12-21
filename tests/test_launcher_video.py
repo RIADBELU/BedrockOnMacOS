@@ -67,7 +67,7 @@ class VideoTests(unittest.TestCase):
         env = {'D3DM_MAX_FPS': '30', 'KEEP': 'yes'}
         video.configure_launch(self.profile['id'], env)
         video.prepare(self.prefix, 'release', 'd3dmetal', env)
-        self.assertEqual(env, {'BOM_METAL_MAX_FPS': '120', 'BOM_METAL_VSYNC': '0', 'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1'})
+        self.assertEqual(env, {'BOM_METAL_MAX_FPS': '120', 'BOM_METAL_VSYNC': '0', 'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_FULLSCREEN': '1'})
         for path in (self.release, self.account, fresh_account):
             self.assertIn(b'gfx_vsync:0\r\n', path.read_bytes())
             self.assertIn(b'gfx_max_framerate:0\r\n', path.read_bytes())
@@ -84,7 +84,7 @@ class VideoTests(unittest.TestCase):
             env = {'D3DM_MAX_FPS': '60', video.ENVIRONMENT: 'stale', 'KEEP': 'yes'}
             video.configure_launch(self.profile['id'], env)
             video.prepare(self.prefix, 'release', 'd3dmetal', env)
-            self.assertEqual(env, {'BOM_METAL_MAX_FPS': '0', 'BOM_METAL_VSYNC': '0', 'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1'} if configured else {'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1'})
+            self.assertEqual(env, {'BOM_METAL_MAX_FPS': '0', 'BOM_METAL_VSYNC': '0', 'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_FULLSCREEN': '1'} if configured else {'KEEP': 'yes', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_FULLSCREEN': '1'})
 
     def test_editions_and_profiles_keep_independent_choices(self):
         other = profiles.create_profile('Other')
@@ -165,7 +165,7 @@ class VideoTests(unittest.TestCase):
         env = {}
         video.configure_launch(self.profile['id'], env)
         video.prepare(self.prefix, 'release', 'd3dmetal-gptk3', env)
-        self.assertEqual(env, {'BOM_METAL_MAX_FPS': '144', 'BOM_METAL_VSYNC': '0', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1'})
+        self.assertEqual(env, {'BOM_METAL_MAX_FPS': '144', 'BOM_METAL_VSYNC': '0', video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_FULLSCREEN': '1'})
 
     def test_invalid_preferences_fail_without_starting_a_renderer(self):
         for setting in ({'vsync': False, 'fps': True}, {'vsync': 0, 'fps': 120}, {'vsync': False, 'fps': -1}):
@@ -188,9 +188,31 @@ class VideoTests(unittest.TestCase):
 
     def test_unconfigured_profile_keeps_presentation_helper_without_inherited_cap(self):
         env = {'DYLD_INSERT_LIBRARIES': str(video.HELPER),
-               video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1', 'BOM_METAL_MAX_FPS': '120'}
+               video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1', 'BOM_METAL_FULLSCREEN': '1', 'BOM_METAL_MAX_FPS': '120'}
         video.prepare(self.prefix, 'release', 'd3dmetal', env)
-        self.assertEqual(env, {video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1'})
+        self.assertEqual(env, {video.HELPER_ENVIRONMENT: str(video.HELPER), 'BOM_METAL_OPAQUE': '1', 'BOM_METAL_SURFACE_TRACE': '1', 'BOM_METAL_FULLSCREEN': '1'})
+
+    def test_the_game_starts_in_full_screen_except_on_blockintosh_intel(self):
+        for backend in graphics.BACKENDS:
+            env = {'BOM_METAL_FULLSCREEN': 'stale'}
+            video.prepare(self.prefix, 'release', backend, env)
+            self.assertEqual(env.get('BOM_METAL_FULLSCREEN'), None if backend in graphics.INTEL_BACKENDS else '1')
+
+    def test_start_in_full_screen_off_starts_the_game_in_a_window(self):
+        for setting, expected in (('0', None), ('1', '1'), (None, '1')):
+            env = {'BOM_METAL_FULLSCREEN': 'stale'}
+            if setting is not None:
+                env[video.FULLSCREEN_SETTING] = setting
+            video.prepare(self.prefix, 'release', 'd3dmetal', env)
+            self.assertEqual(env.get('BOM_METAL_FULLSCREEN'), expected, setting)
+
+    def test_surface_tracing_is_an_opt_in(self):
+        env = {}
+        video.prepare(self.prefix, 'release', 'fex-mullion', env)
+        self.assertNotIn('BOM_METAL_SURFACE_TRACE', env)
+        env = {'BOM_METAL_SURFACE_TRACE': '1'}
+        video.prepare(self.prefix, 'release', 'fex-mullion', env)
+        self.assertEqual(env['BOM_METAL_SURFACE_TRACE'], '1')
 
     def test_wine_rejects_a_different_helper_path(self):
         with self.assertRaisesRegex(RuntimeError, 'missing or changed'):

@@ -5,6 +5,10 @@ From release.json and news/launcher.json this writes, in a checkout of the relea
 - updates/<stem>.html, the release notes Sparkle shows, and updates/<stem>.json, the launcher's own copy;
 - a new first <item> in updates/appcast.xml for the Sparkle-signed zip, with the deltas from release_deltas.py;
 and, in --out, release-body.md (the GitHub release text) and release.env (tag, title, stem) for the workflow.
+
+With --intel, after that: Blockintosh Intel's zip (Blockintosh-Intel-<version>-build<build>.zip, in the same release)
+as the first <item> of its own feed, updates/appcast-intel.xml, which Blockintosh Intel.app reads, and a line in
+release-body.md pointing players at the two disk images (scripts/build-dmg.py), which they install from.
 """
 import argparse
 from email.utils import format_datetime
@@ -34,6 +38,15 @@ def identity(release):
     return stem, tag, title
 
 
+def intel_stem(stem):
+    return stem.replace('Blockintosh-', 'Blockintosh-Intel-', 1)
+
+
+INTEL_APPCAST = ("<?xml version='1.0' encoding='utf-8'?>\n"
+                 '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\n'
+                 '  <channel>\n    <title>Blockintosh</title>\n  </channel>\n</rss>\n')
+
+
 def notes_html(news):
     escape = html.escape
     parts = ['<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -54,7 +67,7 @@ def notes_markdown(news):
     return '\n\n'.join(lines) + '\n'
 
 
-def appcast_item(release, news, title, url, length, signature, deltas):
+def appcast_item(release, news, title, url, length, signature, deltas, hardware='arm64', notes=None):
     published = datetime.fromisoformat(news['publishedAt'].replace('Z', '+00:00'))
     item = ['    <item>',
             f'      <title>{html.escape(title, quote=False)}</title>',
@@ -62,9 +75,9 @@ def appcast_item(release, news, title, url, length, signature, deltas):
             f"      <sparkle:version>{release['build']}</sparkle:version>",
             f"      <sparkle:shortVersionString>{release['version']}</sparkle:shortVersionString>",
             f"      <sparkle:minimumSystemVersion>{release['minimumMacOS']}</sparkle:minimumSystemVersion>",
-            '      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>',
+            *([f'      <sparkle:hardwareRequirements>{hardware}</sparkle:hardwareRequirements>'] if hardware else []),
             f'      <sparkle:releaseNotesLink>https://raw.githubusercontent.com/{REPOSITORY}/main/updates/'
-            f'{url.rsplit("/", 1)[1].removesuffix(".zip")}.html</sparkle:releaseNotesLink>',
+            f'{notes or url.rsplit("/", 1)[1].removesuffix(".zip")}.html</sparkle:releaseNotesLink>',
             f'      <enclosure url="{url}" length="{length}" type="application/octet-stream" '
             f'sparkle:edSignature="{signature}" />']
     return '\n'.join(item) + '\n' + (deltas or '') + '    </item>\n'
@@ -79,7 +92,10 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--ed-key-file', type=Path, help='Exported Sparkle private key (else the login keychain)')
     parser.add_argument('--sparkle-bin', type=Path, default=SPARKLE_BIN)
+    parser.add_argument('--intel', action='store_true', help="Blockintosh Intel's zip and app, for appcast-intel.xml")
     args = parser.parse_args()
+    if args.intel:
+        return publish_intel(args)
 
     release = json.loads((ROOT / 'release.json').read_text())
     news_bytes = (ROOT / 'news/launcher.json').read_bytes()
@@ -121,6 +137,46 @@ def main():
     (args.out / 'release.env').write_text(f'RELEASE_TAG={tag}\nRELEASE_TITLE={title}\nRELEASE_STEM={stem}\n')
     shutil.copy2(appcast_path, args.out / 'appcast.xml')
     print(f'{title}: {stem}.zip signed ({length} bytes), appcast item added for tag {tag}')
+
+
+def publish_intel(args):
+    """Blockintosh Intel's item, in its own feed; the release notes and tag are the release's own."""
+    release = json.loads((ROOT / 'release.json').read_text())
+    news = json.loads((ROOT / 'news/launcher.json').read_bytes())
+    stem, tag, title = identity(release)
+    if args.zip.name != intel_stem(stem) + '.zip':
+        raise SystemExit(f'Expected {intel_stem(stem)}.zip, got {args.zip.name}.')
+    import plistlib
+    info = plistlib.loads((args.app / 'Contents/Info.plist').read_bytes())
+    if (str(info['CFBundleVersion']) != str(release['build']) or info['CFBundleShortVersionString'] != release['version']
+            or info.get('LSArchitecturePriority') != ['x86_64']):
+        raise SystemExit('The app is not the Blockintosh Intel build release.json describes.')
+    public_key = (args.releases / 'sparkle-public-key.txt').read_text().strip()
+    if info.get('SUPublicEDKey') != public_key or not info.get('SUFeedURL', '').endswith('/updates/appcast-intel.xml'):
+        raise SystemExit("The app's Sparkle key or feed is not Blockintosh Intel's.")
+    appcast_path = args.releases / 'updates/appcast-intel.xml'
+    appcast = appcast_path.read_text() if appcast_path.is_file() else INTEL_APPCAST
+    if re.search(rf"<sparkle:version>{re.escape(str(release['build']))}</sparkle:version>", appcast):
+        raise SystemExit(f"The Intel appcast already has build {release['build']}.")
+    signature, length = sign(args.sparkle_bin, args.zip, args.ed_key_file)
+    verify_signature(args.zip, signature, public_key)
+    url = f'https://github.com/{REPOSITORY}/releases/download/{tag}/{args.zip.name}'
+    # no hardware requirement: Sparkle's is arm64 alone, and this feed is the Intel app's own
+    item = appcast_item(release, news, title, url, length, signature, '', hardware=None, notes=stem)
+    anchor = '    <title>Blockintosh</title>\n'
+    if anchor not in appcast:
+        raise SystemExit('The Intel appcast channel title is missing.')
+    appcast_path.parent.mkdir(parents=True, exist_ok=True)
+    appcast_path.write_text(appcast.replace(anchor, anchor + item, 1))
+    args.out.mkdir(parents=True, exist_ok=True)
+    body = args.out / 'release-body.md'
+    if body.is_file():
+        # players install from the disk images; the zips are Sparkle's update payloads
+        body.write_text(body.read_text() + f'\n**Download:** {stem}.dmg for Apple-silicon Macs, or '
+                        f'{intel_stem(stem)}.dmg (Blockintosh Intel) for Intel Macs, macOS {release["minimumMacOS"]} '
+                        'or later. Open it and drag the app to Applications.\n')
+    shutil.copy2(appcast_path, args.out / 'appcast-intel.xml')
+    print(f'{title}: {args.zip.name} signed ({length} bytes), Intel appcast item added for tag {tag}')
 
 
 if __name__ == '__main__':

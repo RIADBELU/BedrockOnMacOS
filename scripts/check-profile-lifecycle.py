@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 from launcher_paths import ENGINE
 from offline_registry import reg_dword, update_prefix_registry
+import launcher_profiles
 from launcher_content import content_roots
 
 
@@ -28,7 +29,9 @@ def main():
     args = parser.parse_args()
     (ROOT / 'artifacts').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='profile-lifecycle-check-', dir=ROOT / 'artifacts') as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
+        # content_roots follows a profile's links into its shared library only inside the launcher's data folder
+        launcher_profiles.DATA = root / 'data'
         env = dict(os.environ, BOM_DATA_DIR=str(root / 'data'))
         selected = 'default'
         def run(*arguments, parse=False):
@@ -44,6 +47,14 @@ def main():
         def snapshots(prefix):
             return {p.relative_to(prefix).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for root in content_roots(prefix) for p in root.rglob('*') if p.is_file()}
+        def worlds(prefix):
+            # Each edition's worlds, whole. Setup moves them into the shared library, where the legacy UWP ones join
+            # their edition's and may take a .recovered- name: their folders change, their number and contents don't.
+            return {edition: sorted(sorted((p.relative_to(world).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
+                                           for p in world.rglob('*') if p.is_file())
+                                    for content in content_roots(prefix, edition)
+                                    for world in content.glob('minecraftWorlds/*'))
+                    for edition in ('release', 'preview')}
         def stop(prefix):
             # A separate host process sees only scratch BOM_DATA_DIR.
             subprocess.run([sys.executable, '-B', '-c',
@@ -68,7 +79,7 @@ def main():
                 extra = prefix / 'drive_c/users/steamuser/AppData' / relative / 'minecraftWorlds/LifecycleFixture/db'
                 extra.mkdir(parents=True)
                 (extra / 'data.ldb').write_bytes(relative.encode())
-            expected = snapshots(prefix)
+            expected, expected_worlds = snapshots(prefix), worlds(prefix)
             archive_path = root / 'fixture.bomprofile'
             run('profile-archive', '--destination', archive_path)
             restored = run('profile-restore', '--source', archive_path, parse=True)
@@ -76,6 +87,9 @@ def main():
             if snapshots(restored_prefix) != expected:
                 raise RuntimeError('Restored Minecraft data differs from the original.')
             run('setup', '--game-dir', args.game_dir)
+            if worlds(restored_prefix) != expected_worlds:
+                raise RuntimeError('Setup changed Minecraft data.')
+            settled = snapshots(restored_prefix)
             stop(restored_prefix)
             redist = restored_prefix / 'drive_c/Program Files/Microsoft GameInput/x64/GameInputRedist.dll'
             redist_digest = hashlib.sha256(redist.read_bytes()).hexdigest()
@@ -94,15 +108,15 @@ def main():
             if not registry_matches(restored_prefix / 'system.reg', {
                 r'Software\Microsoft\Windows NT\CurrentVersion\OEM': {'ConsoleMode': 8}}):
                 raise RuntimeError('Repair did not restore the runtime registration.')
-            if snapshots(restored_prefix) != expected:
-                raise RuntimeError('Setup or repair changed Minecraft data.')
+            if snapshots(restored_prefix) != settled:
+                raise RuntimeError('Repair changed Minecraft data.')
             backup = next((root / 'data/backups' / selected).glob('*.bomprofile'))
             with zipfile.ZipFile(backup) as archive:
                 if archive.testzip() is not None: raise RuntimeError('Repair backup CRC failed.')
             removed = run('profile-remove', parse=True)
             selected = 'default'
             recovered = run('profile-recover', '--id', removed['id'], parse=True)
-            if recovered['id'] != restored['id'] or snapshots(restored_prefix) != expected:
+            if recovered['id'] != restored['id'] or snapshots(restored_prefix) != settled:
                 raise RuntimeError('Recovered profile differs from the original.')
             state = json.loads((root / 'data/account-selection.json').read_text())
             if state['profiles'][recovered['id']] != 'offline':

@@ -139,9 +139,22 @@ def assign(profile, identifier):
     save(value)
 
 
+def assign_store_scope(profile, scope=None):
+    find_profile(profile)
+    scope = valid_id(scope or profile)
+    value = state()
+    value.setdefault('storeProfiles', {})[profile] = scope
+    save(value)
+    return scope
+
+
 def add():
     value = state(); identifier = str(uuid.uuid4())
-    value['accounts'].append({'id': identifier, 'storeScope': identifier})
+    import launcher_auth
+    entry = {'id': identifier, 'storeScope': identifier}
+    if launcher_auth.enabled():
+        entry['authProvider'] = 'blockintosh-xbox-v1'
+    value['accounts'].append(entry)
     save(value)
     return identifier
 
@@ -149,10 +162,18 @@ def add():
 def forget(identifier):
     removed = find_account(identifier)
     value = state()
-    if value['selected'] == identifier: value['storeGlobal'] = removed['storeScope']
-    for profile, choice in value['profiles'].items():
-        if choice == identifier:
-            value.setdefault('storeProfiles', {})[profile] = removed['storeScope']
+    unified = launcher_auth_enabled()
+    if not unified:
+        if value['selected'] == identifier: value['storeGlobal'] = removed['storeScope']
+        for profile, choice in value['profiles'].items():
+            if choice == identifier:
+                value.setdefault('storeProfiles', {})[profile] = removed['storeScope']
+    elif removed.get('authProvider') == 'blockintosh-v1':
+        store_profiles = value.setdefault('storeProfiles', {})
+        for profile in profiles():
+            profile_id = profile['id']
+            if profile_id not in store_profiles and resolve(profile_id) == identifier:
+                store_profiles[profile_id] = removed['storeScope']
     value['accounts'] = [a for a in value['accounts'] if a['id'] != identifier]
     value.setdefault('removed', []).append(identifier)
     if value['selected'] == identifier: value['selected'] = None
@@ -162,14 +183,26 @@ def forget(identifier):
 
 
 def store_scope(profile):
-    identifier = resolve(profile)
-    # Offline play may still need the existing Store license. Preserve its
-    # legacy scope when there is no Xbox identity selected.
-    if identifier: return find_account(identifier)['storeScope']
     value = state()
+    if launcher_auth_enabled():
+        if profile in value.get('storeProfiles', {}):
+            return value['storeProfiles'][profile]
+        identifier = resolve(profile)
+        if identifier:
+            account = find_account(identifier)
+            if account.get('authProvider') == 'blockintosh-v1' and store_status(account['storeScope'])['saved']:
+                return account['storeScope']
+        return profile
+    identifier = resolve(profile)
+    if identifier: return find_account(identifier)['storeScope']
     if value['profiles'].get(profile, 'inherit') == 'offline':
         return value.get('storeProfiles', {}).get(profile, profile)
     return value.get('storeGlobal', profile)
+
+
+def launcher_auth_enabled():
+    import launcher_auth
+    return launcher_auth.enabled()
 
 
 def environment(profile):
@@ -191,8 +224,8 @@ def scope_environment(scope):
 def store_request(action, scope, timeout=5):
     import launcher_auth
     if launcher_auth.enabled():
-        if action == 'store-status': return launcher_auth.vault('status', scope)
-        if action == 'store-delete': return launcher_auth.vault('delete', scope)
+        if action in ('store-status', 'store-delete'):
+            return launcher_auth.vault('status' if action == 'store-status' else action, scope)
         raise RuntimeError('Invalid unified account request.')
     from launcher_profiles import ROOT
     helper = os.environ.get('BOM_CREDENTIAL_HELPER', str(ROOT / 'artifacts/BedrockOnMacOS.app/Contents/MacOS/BedrockCredentials'))
@@ -225,7 +258,8 @@ def needs_unified_sign_in(account):
     broker deliberately never reads. They keep their profiles, worlds and
     gamertag, and show as signed out until the player signs in once more."""
     import launcher_auth
-    return launcher_auth.enabled() and account.get('authProvider') != 'blockintosh-v1'
+    return launcher_auth.enabled() and account.get('authProvider') not in (
+        'blockintosh-v1', 'blockintosh-xbox-v1')
 
 
 def status(profile):

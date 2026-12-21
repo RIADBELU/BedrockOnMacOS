@@ -1,0 +1,7 @@
+# Blockintosh Intel's (x86_64) launcher Python: as requirements-auth.txt, with the last cryptography that has
+# an x86_64 macOS wheel (48.0.1; later releases ship arm64 wheels alone).
+cryptography==48.0.1
+cffi==2.1.1
+pycparser==3.0
+websocket-client==1.9.0
+olefile==0.47

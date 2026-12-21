@@ -34,8 +34,16 @@ launch paths.
 
 ## Implementation and validation
 
-`native/MinecraftGameHost/main.c` reserves the same low and top-down address
-ranges as the installed Wine x64 loader. It exports `wine_main_preload_info`,
+`native/MinecraftGameHost/main.c` reserves the same address ranges as the
+installed Wine x64 loader: `scripts/build-game-host.py` reads the loader's
+`WINE_*` segments (Blockintosh Wine 9.0 has only the low `WINE_RESERVE`; the
+original loader also had `WINE_TOP_DOWN`) and fails the build on any it can't
+match. An extra reservation the runtime's own loader lacks crashed Rosetta
+launches once the game ran in the host. Before reserving them, an x86_64 host
+under Rosetta starts itself again with `ROSETTA_ADVERTISE_AVX=1`; otherwise
+Wine 9.0's ntdll re-execs through its bare loader for AVX and the game loses
+the host's identity. `scripts/game_host_identity.py` checks that at build time,
+and libBlockintoshMetal reports `BOM_GAME_HOST_LEFT` if it happens in a launch. It exports `wine_main_preload_info`,
 loads the exact ntdll library, and enters `__wine_main` without replacing its
 native app process. The existing licensed-image staging stays on the verified
 Xodus RAM disk. No licensed binaries are packaged in the host.

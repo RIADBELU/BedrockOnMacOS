@@ -15,7 +15,7 @@ class PromotedGraphicsTests(unittest.TestCase):
         for packaged in (True, False):
             with patch.object(paths, 'PACKAGED', packaged), patch.object(graphics, 'PACKAGED', packaged):
                 self.assertEqual([x['id'] for x in graphics.available_backends()],
-                                 ['d3dmetal', 'd3dmetal-gptk3', 'dxmt', 'fex-vkd3d', 'fex-mullion'])
+                                 ['d3dmetal', 'd3dmetal-gptk3', 'dxmt', 'fex-vkd3d', 'fex-mullion', 'fex-d3dmetal'])
                 plan = graphics.runtime_plan('d3dmetal')
                 self.assertFalse(plan['experimental'])
                 self.assertEqual(plan['components'][0], str(graphics.bundled_gptk() / 'wine'))
@@ -29,7 +29,8 @@ class PromotedGraphicsTests(unittest.TestCase):
             self.assertNotIn('downloads/gptk-4.0-3', plan['environment']['WINE_GPTK_LIBD3DSHARED_PATH'])
 
     def test_retired_preferences_fall_back_without_mutating_data(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(profiles, 'DATA', Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, patch.object(profiles, 'DATA', Path(folder)), \
+                patch.object(graphics, 'game_macos_supported', return_value=True):
             profile = profiles.create_profile('Migration')
             path = graphics.settings_path(profile['id'])
             overlay = path.with_name('development-launch-settings.json')

@@ -1,4 +1,6 @@
-"""Official Bedrock changelogs and the launcher's editable news feed."""
+"""Official Bedrock and Java Edition changelogs and the launcher's editable news feed."""
+from datetime import datetime, timedelta, timezone
+import html
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -11,6 +13,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {'release': 360001186971, 'preview': 360001185332}
 BASE = 'https://feedback.minecraft.net'
+# Java Edition's patch notes, as the Minecraft Launcher reads them: an index, and one file per version.
+JAVA_BASE = 'https://launchercontent.mojang.com/v2/'
 TTL = 15 * 60
 # Windows 10 Edition builds are fixed versions: their changelogs don't change.
 VERSION_TTL = 24 * 60 * 60
@@ -36,7 +40,7 @@ class ArticleText(HTMLParser):
             self.hidden += 1
         if self.hidden:
             return
-        if tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'blockquote'):
+        if tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote'):
             self.flush()
             self.kind = 'heading' if tag.startswith('h') else 'bullet' if tag == 'li' else 'paragraph'
         elif tag == 'br':
@@ -45,7 +49,7 @@ class ArticleText(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ('script', 'style', 'iframe'):
             self.hidden = max(0, self.hidden - 1)
-        elif not self.hidden and tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'blockquote'):
+        elif not self.hidden and tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote'):
             self.flush()
 
     def handle_data(self, data):
@@ -53,13 +57,17 @@ class ArticleText(HTMLParser):
             self.parts.append(data)
 
 
-def fetch_json(url, key):
+def fetch_document(url):
     request = urllib.request.Request(url, headers={'Accept': 'application/json', 'User-Agent': 'BedrockOnMacOS/0.5'})
     with urllib.request.urlopen(request, timeout=20) as response:
         data = response.read(4 * 1024 * 1024 + 1)
     if len(data) > 4 * 1024 * 1024:
         raise ValueError('News response too large')
-    articles = json.loads(data)[key]
+    return json.loads(data)
+
+
+def fetch_json(url, key):
+    articles = fetch_document(url)[key]
     if not isinstance(articles, list) or not all(isinstance(article, dict) for article in articles):
         raise ValueError('Invalid article list')
     return articles
@@ -78,7 +86,38 @@ def minecraft_article(edition):
                        if edition == 'preview' else 'bedrock' in a['title'].lower())]
     if not candidates:
         raise ValueError('No Bedrock changelog found')
-    return article_payload(max(candidates, key=lambda a: a.get('created_at', '')))
+    # by the date Mojang posted it: a drop's changelog is drafted (created) weeks before the drop
+    return article_payload(max(candidates, key=lambda a: (published_at(a), a.get('created_at', ''))))
+
+
+MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
+          'november', 'december')
+
+
+def published_at(article):
+    """When Mojang published a changelog: its "Posted: 8 December 2026" line, at noon UTC so the day is the same
+    across the Americas and Europe; else the article's created_at. Zendesk's created_at is when the draft was
+    started, weeks early for drops, and edited_at moves with every correction."""
+    created = article.get('created_at') or ''
+    text = html.unescape(re.sub(r'<[^>]*>', ' ', article.get('body') or ''))
+    match = re.search(r'Posted:\s*(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})', text[:4000])
+    if not match or match.group(2).lower() not in MONTHS:
+        return created
+    try:
+        posted = datetime(int(match.group(3)), MONTHS.index(match.group(2).lower()) + 1, int(match.group(1)), 12,
+                          tzinfo=timezone.utc)
+    except ValueError:
+        return created
+    try:
+        drafted = datetime.fromisoformat(created.replace('Z', '+00:00'))
+    except ValueError:
+        drafted = None
+    if drafted and drafted.tzinfo is None:
+        drafted = drafted.replace(tzinfo=timezone.utc)
+    # a mistyped year or month must not move a changelog far from when it was written
+    if drafted and not drafted - timedelta(days=7) <= posted <= drafted + timedelta(days=120):
+        return created
+    return posted.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def article_payload(article):
@@ -93,8 +132,32 @@ def article_payload(article):
                     and len(b['text']) > 50 and not b['text'].startswith(('Posted:', 'Information on'))), '')
     return {'id': f'minecraft-{identifier}', 'title': article['title'],
             'summary': summary[:220] or 'Read the latest changes, fixes and features from Mojang Studios.',
-            'publishedAt': article.get('created_at', ''), 'source': 'Mojang Studios',
+            'publishedAt': published_at(article), 'source': 'Mojang Studios',
             'sourceUrl': f'{BASE}/hc/en-us/articles/{identifier}', 'blocks': parser.blocks}
+
+
+def java_article():
+    """The newest Java Edition release's patch notes (snapshots, pre-releases and release candidates are left out)."""
+    entries = fetch_json(JAVA_BASE + 'javaPatchNotes.json', 'entries')
+    releases = [e for e in entries if e.get('type') == 'release' and isinstance(e.get('title'), str)
+                and isinstance(e.get('date'), str)
+                and re.fullmatch(r'javaPatchNotes/[A-Za-z0-9._-]+\.json', e.get('contentPath') or '')]
+    if not releases:
+        raise ValueError('No Java Edition patch notes found')
+    entry = max(releases, key=lambda e: e['date'])
+    body = fetch_document(JAVA_BASE + entry['contentPath']).get('body')
+    parser = ArticleText()
+    parser.feed(body if isinstance(body, str) else '')
+    parser.flush()
+    if not parser.blocks:
+        raise ValueError('Empty patch notes')
+    summary = re.sub(r'\s+', ' ', entry.get('shortText') or '').strip() if isinstance(entry.get('shortText'), str) else ''
+    return {'id': 'java-' + re.sub(r'[^A-Za-z0-9._-]', '-', str(entry.get('version') or entry['title'])),
+            'title': entry['title'],
+            'summary': summary[:220] or 'Read the latest changes, fixes and features from Mojang Studios.',
+            # whole seconds: the launcher's date parser does not take fractions
+            'publishedAt': re.sub(r'\.\d+(?=Z|[+-]\d\d:?\d\d$)', '', entry['date']), 'source': 'Mojang Studios',
+            'sourceUrl': f'{BASE}/hc/en-us/sections/{SECTIONS["release"]}', 'blocks': parser.blocks}
 
 
 def version_key(version):
@@ -140,7 +203,7 @@ def no_changelog(key):
 
 
 def latest(edition='release', force=False, cache_dir=None, version=None):
-    if edition not in SECTIONS and edition != 'uwp':
+    if edition not in SECTIONS and edition not in ('uwp', 'java'):
         raise RuntimeError('Invalid news edition.')
     name = 'uwp-' + version_key(version) if edition == 'uwp' else edition
     cache = (Path(cache_dir) if cache_dir else ARTIFACTS / 'launcher/news') / f'{name}.json'
@@ -160,7 +223,8 @@ def latest(edition='release', force=False, cache_dir=None, version=None):
         article = saved['article']
     else:
         try:
-            article = uwp_article(version) if edition == 'uwp' else minecraft_article(edition)
+            article = (uwp_article(version) if edition == 'uwp' else java_article() if edition == 'java'
+                       else minecraft_article(edition))
         except LookupError:
             article = no_changelog(version_key(version))
         except (OSError, ValueError, KeyError, TypeError):

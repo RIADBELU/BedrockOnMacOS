@@ -136,13 +136,13 @@ def device_challenge(payload, now=None):
                     'expiresAt': (time.time() if now is None else now) + expires}, interval
 
 
-def poll_device(device, deadline, interval, cancelled, emit, post=post_form, clock=time.time):
+def poll_device(device, deadline, interval, cancelled, emit, post=post_form, clock=time.time, client=CLIENT):
     while clock() < deadline:
         if cancelled.wait(min(interval, max(0, deadline - clock()))):
             raise InterruptedError('Sign-in cancelled.')
         if clock() >= deadline:
             break
-        response = post(TOKEN, {'client_id': CLIENT, 'grant_type': 'device_code', 'device_code': device})
+        response = post(TOKEN, {'client_id': client, 'grant_type': 'device_code', 'device_code': device})
         if cancelled.is_set():
             raise InterruptedError('Sign-in cancelled.')
         error = response.get('error')
@@ -159,7 +159,8 @@ def poll_device(device, deadline, interval, cancelled, emit, post=post_form, clo
     raise RuntimeError('The Microsoft sign-in code expired. Start again for a new code.')
 
 
-def prepare_tokens(profile, refresh, access=None, emit=lambda event: None):
+def prepare_tokens(profile, refresh, access=None, emit=lambda event: None,
+                   require_event_tickets=False):
     folder = account_folder(profile)
     folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder.mkdir(exist_ok=True, mode=0o700)
@@ -179,8 +180,13 @@ def prepare_tokens(profile, refresh, access=None, emit=lambda event: None):
                 microsoft_expiry = str(int(time.time()) + lifetime)
         except (ValueError, TypeError, OverflowError):
             pass
-    emit({'type': 'progress', 'message': 'Preparing Xbox profile, multiplayer and Realms credentials…'})
-    if not preauth.xbl_preauth(access):
+    message = 'Preparing Xbox profile, multiplayer and Realms credentials…'
+    if require_event_tickets:
+        message = 'Preparing Xbox profile, multiplayer, Realms and achievement credentials…'
+    emit({'type': 'progress', 'message': message})
+    prepared = (preauth.xbl_preauth(access, require_event_tickets=True)
+                if require_event_tickets else preauth.xbl_preauth(access))
+    if not prepared:
         record = account_status(profile)
         atomic_json(folder / 'account.json', {**record, 'linked': True, 'prepared': False})
         raise RuntimeError(preauth.xbl_preauth_error_message() or 'Xbox could not prepare online credentials. Retry sign-in.')
@@ -206,9 +212,6 @@ def prepare_tokens(profile, refresh, access=None, emit=lambda event: None):
 
 def sign_in(profile, emit):
     import launcher_auth
-    if launcher_auth.enabled():
-        launcher_auth.add_account(emit, replace=profile)
-        return
     cancelled = threading.Event()
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     for sig in previous:
@@ -221,10 +224,11 @@ def sign_in(profile, emit):
     try:
         if account_status(profile)['linked']:
             refresh = credential('read', profile)
-            if not refresh:
+            if refresh:
+                prepare_tokens(profile, refresh, emit=emit)
+                return
+            if not launcher_auth.enabled():
                 raise RuntimeError('The Xbox Keychain entry is missing. Sign out and sign in again.')
-            prepare_tokens(profile, refresh, emit=emit)
-            return
         device, challenge, interval = device_challenge(post_form(CONNECT, {
             'client_id': CLIENT, 'scope': SCOPE, 'response_type': 'device_code'}))
         emit(challenge)
@@ -296,9 +300,8 @@ def sign_out(identifier):
 
 def add_account(emit):
     import launcher_auth
-    if launcher_auth.enabled():
-        launcher_auth.add_account(emit)
-        return
+    if launcher_auth.enabled() and launcher_auth.unified_sign_in_enabled():
+        return launcher_auth.add_account(emit)
     identifier = accounts.add()
     try:
         sign_in(identifier, emit)
@@ -332,23 +335,35 @@ def event_uploader(profile, env, session):
     import launcher_xbox_events as uploads
     path = env.get('WINEGDK_PREAUTH_DEVICE', '')
     identifier = accounts.resolve(profile)
-    windows = (identifier and path.startswith('Z:') and launcher_auth.windows_title_enabled() and
-               launcher_auth.windows_title_session(preauth._load_online_preauth(Path(path[2:].replace('\\', '/')))))
-    if not session.active or not windows:
-        print('Xbox achievements: not sending this launch (needs the Minecraft for Windows sign-in).', flush=True)
+    if not session.active or not identifier or not path.startswith('Z:'):
+        print('Xbox achievements: not sending this launch (no active Xbox event session).', flush=True)
+        return None
+    local = Path(path[2:].replace('\\', '/'))
+    xuid = accounts.metadata(identifier).get('xuid')
+    payload = preauth._load_online_preauth(local)
+    if not xuid or payload.get('xbl_xuid') != xuid:
+        print('Xbox achievements: not sending this launch (the selected Xbox account could not be verified).',
+              flush=True)
+        return None
+    try:
+        launcher_auth.event_tickets(identifier)
+    except RuntimeError as error:
+        print('Xbox achievements: not sending this launch (' + str(error).rstrip('.') + ').', flush=True)
         return None
     uploads.mark_eligible(session.path)
-    print('Xbox achievements: on. The game\'s own Xbox events are sent for this account.', flush=True)
-    local = Path(path[2:].replace('\\', '/'))
+    print('Xbox achievements: on. The game\'s own Xbox events are sent to the selected Xbox account.',
+          flush=True)
     def auth():
-        # The renewed Minecraft for Windows token for http://xboxlive.com, read fresh each time.
+        # Read the selected Xbox account's profile token fresh for each unlock check.
         current = preauth._load_online_preauth(local)
         return current['xbl_uhs'], current['xbl_token']
-    xuid = preauth._load_online_preauth(local).get('xbl_xuid')
     emit = lambda line: print(line, flush=True)
     unlocks = uploads.UnlockWatcher(xuid, auth, account_folder(identifier) / 'achievement-icons', emit=emit) if xuid else None
-    return uploads.Uploader(session.path, lambda: launcher_auth.event_tickets(identifier), emit=emit,
-                            dry_run=os.environ.get('BOM_XBOX_EVENTS_DRY_RUN') == '1', unlocks=unlocks).start()
+    return uploads.Uploader(
+        session.path, lambda: launcher_auth.event_tickets(identifier),
+        expected_xuid=xuid, emit=emit,
+        dry_run=os.environ.get('BOM_XBOX_EVENTS_DRY_RUN') == '1',
+        unlocks=unlocks).start()
 
 
 def title_renewal(profile, env):
@@ -362,10 +377,92 @@ def title_renewal(profile, env):
     if not launcher_auth.windows_title_session(preauth._load_online_preauth(local)):
         return None
     return launcher_auth.WindowsTitleRenewal(identifier, local,
-        emit=lambda message: print(message, flush=True)).start()
+        emit=lambda message: print(message, flush=True), store_scope=accounts.store_scope(profile)).start()
 
 
-def prepare_launch(profile, prefix, engine, env, title='minecraft'):
+class TitlePrefetch:
+    """The game's Windows-title Xbox tokens, minted in the background while the launch gets ready.
+
+    Minting is a few seconds on the network (the Store engine's xbox-title). Play starts it before verifying the
+    installation, and prepare_launch takes the result where it used to ask. The thread isn't a daemon: the engine
+    hands back refreshed Store credentials, which are written to the vault even if this launch stops early.
+    """
+
+    def __init__(self, identifier, title, store_scope=None):
+        self.identifier, self.title, self.store_scope = identifier, title, store_scope
+        self._done = threading.Event()
+        self._result = self._error = None
+        threading.Thread(target=self._mint, name='xbox-title-prefetch').start()
+
+    def _mint(self):
+        import launcher_auth
+        try:
+            self._result = launcher_auth.windows_title_tokens(self.identifier, title=self.title,
+                                                              store_scope=self.store_scope)
+        except BaseException as error:  # handed to the launch, as the call itself would raise it
+            self._error = error
+        finally:
+            self._done.set()
+
+    def result(self):
+        self._done.wait()
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+_prefetched = {}
+
+
+def prefetch_title(profile, title='minecraft'):
+    """Start minting the profile's Windows-title tokens now, when this launch will ask for them.
+
+    prepare_launch takes them for the same account and title; a launch that never gets there leaves them unused."""
+    import launcher_auth
+    identifier = accounts.resolve(profile)
+    if identifier is None or not launcher_auth.windows_title_enabled() or not account_status(identifier)['linked']:
+        return None
+    scope = accounts.store_scope(profile)
+    prefetch = _prefetched[identifier, title, scope] = TitlePrefetch(identifier, title, scope)
+    return prefetch
+
+
+def _apply_title(identifier, title, payload, store_scope=None):
+    """Put the game's Windows-title tokens in its sign-in file, or say why this launch keeps the previous sign-in."""
+    import launcher_auth
+    name = launcher_auth.XBOX_TITLES[title][2]
+    current = preauth._load_online_preauth(payload)
+    try:
+        prefetched = _prefetched.pop((identifier, title, store_scope), None)
+        if prefetched is not None:
+            tokens = prefetched.result()
+        else:
+            tokens = launcher_auth.windows_title_tokens(identifier, title=title, store_scope=store_scope)
+        windows = launcher_auth.windows_title_preauth(current, tokens)
+        if not preauth._store_online_preauth(payload, windows, expected_epoch=current.get('_account_epoch')):
+            raise RuntimeError('the credentials changed while they were prepared')
+        print('Xbox sign-in: ' + name + ' title.', flush=True)
+    except RuntimeError as error:
+        # Play on the whole Android-title set this launch, never a mix.
+        # Achievement tickets are separately minted for the selected Xbox account.
+        print('Xbox sign-in: ' + name + ' tokens unavailable (' + str(error).rstrip('.') +
+              '); using the previous sign-in for this launch.', flush=True)
+
+
+_deferred = {}
+
+
+def finish_title(profile, title='minecraft'):
+    """The Windows-title tokens prepare_launch(defer_title=True) left minting: in the sign-in file before the game
+    starts. Nothing to do when none were deferred."""
+    pending = _deferred.pop((profile, title), None)
+    if pending is not None:
+        _apply_title(*pending)
+
+
+def prepare_launch(profile, prefix, engine, env, title='minecraft', defer_title=False, achievements=False):
+    """defer_title: mint the Windows-title tokens in the background and leave them for finish_title, for a launch
+    that has other waiting to do before its game starts (a Steam edition starting Steam)."""
     env = dict(env)
     env.pop('WINEGDK_PREAUTH_DEVICE', None)
     identifier = accounts.resolve(profile)
@@ -380,24 +477,24 @@ def prepare_launch(profile, prefix, engine, env, title='minecraft'):
     refresh = credential('read', identifier)
     if not refresh:
         raise RuntimeError('Xbox credentials are missing. Remove and add the account again in Accounts.')
+    prepare_options = {}
+    if achievements:
+        prepare_options['require_event_tickets'] = True
     refresh, payload = prepare_tokens(identifier, refresh,
-        emit=lambda event: print(event.get('message', ''), flush=True))
+        emit=lambda event: print(event.get('message', ''), flush=True),
+        **prepare_options)
     import launcher_auth
     if launcher_auth.windows_title_enabled():
         # The game's Xbox tokens vouch for its own Windows title (Minecraft for Windows unless another is named).
         name = launcher_auth.XBOX_TITLES[title][2]
         print('Preparing ' + name + ' Xbox sign-in…', flush=True)
-        current = preauth._load_online_preauth(payload)
-        try:
-            windows = launcher_auth.windows_title_preauth(current, launcher_auth.windows_title_tokens(identifier, title=title))
-            if not preauth._store_online_preauth(payload, windows, expected_epoch=current.get('_account_epoch')):
-                raise RuntimeError('the credentials changed while they were prepared')
-            print('Xbox sign-in: ' + name + ' title.', flush=True)
-        except RuntimeError as error:
-            # Play on the whole Android-title set this launch, never a mix.
-            # A session without the Windows title is never used for events.
-            print('Xbox sign-in: ' + name + ' tokens unavailable (' + str(error).rstrip('.') +
-                  '); using the previous sign-in for this launch.', flush=True)
+        scope = accounts.store_scope(profile)
+        if defer_title:
+            if (identifier, title, scope) not in _prefetched:
+                _prefetched[identifier, title, scope] = TitlePrefetch(identifier, title, scope)
+            _deferred[profile, title] = (identifier, title, payload, scope)
+        else:
+            _apply_title(identifier, title, payload, scope)
     if not stop_prefix(prefix, engine):
         raise RuntimeError('Prepare the selected runtime before launching with Xbox sign-in.')
     changes = [reg_sz(GDK_KEY, 'RefreshToken', refresh),

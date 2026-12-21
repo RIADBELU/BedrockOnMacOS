@@ -8,6 +8,23 @@ PACKAGED = (ROOT / 'bundle.json').is_file() or (ROOT.name == 'backend' and ROOT.
 if PACKAGED and not (ROOT / 'bundle.json').is_file():
     raise RuntimeError('The bundled runtime manifest is missing. Reinstall Blockintosh.')
 _MANIFEST = json.loads((ROOT / 'bundle.json').read_text()) if PACKAGED else {}
+
+
+def _intel_mac():
+    """An Intel Mac: no arm64 CPU, even for a process translated by Rosetta (hw.optional.arm64 is 1 there)."""
+    import subprocess
+    try:
+        result = subprocess.run(['/usr/sbin/sysctl', '-n', 'hw.optional.arm64'], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode != 0 or result.stdout.strip() == '0'
+
+
+# Blockintosh Intel.app (x86_64, for Intel Macs) runs Blockintosh Wine Intel with DXVK or VKD3D-Proton on MoltenVK, in
+# place of the Apple-silicon runtimes (GPTK, Mullion, FEX). Its manifest says so; a source checkout follows the Mac,
+# and BOM_INTEL=1 selects the Intel lanes on Apple silicon (under Rosetta) to test them.
+INTEL = (_MANIFEST.get('architecture') == 'x86_64' if PACKAGED
+         else os.environ.get('BOM_INTEL') == '1' or (os.uname().sysname == 'Darwin' and _intel_mac()))
 PACKAGED_UNIFIED_AUTH = _MANIFEST.get('unifiedAuth') is True
 # Production apps (0.7.0+) use unified sign-in with the player's normal data
 # folder. Only the isolated test candidate and source checkouts that opt in
@@ -27,7 +44,8 @@ ARTIFACTS = DATA if USER_STORAGE else ROOT / 'artifacts'
 RUNTIME_ROOT = ROOT / 'runtime' if PACKAGED else ROOT / 'artifacts/runtime'
 DIAGNOSTIC = (json.loads((ROOT / 'bundle.json').read_text()).get('diagnosticBuild', False)
               if PACKAGED else os.environ.get('BOM_BUILD_FLAVOR') == 'diagnostic')
-ENGINE_VERSION = 'mcsoda-2e65fdd4d801-freeze3' if DIAGNOSTIC else 'blockintosh-wine-6.0-x86_64'
+ENGINE_VERSION = ('mcsoda-2e65fdd4d801-freeze3' if DIAGNOSTIC else
+                  'blockintosh-wine-7.0-intel' if INTEL else 'blockintosh-wine-9.0-x86_64')
 ENGINE_LOCK = 'mcsoda_diagnostic' if DIAGNOSTIC else 'mcsoda_community'
 
 # Storage/CLI IDs. LEGACY_ENGINE is the former name of ENGINE; it is still

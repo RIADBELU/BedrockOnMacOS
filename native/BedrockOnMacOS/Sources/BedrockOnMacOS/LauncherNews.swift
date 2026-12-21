@@ -29,13 +29,19 @@ struct LauncherNews: Decodable {
 struct DashboardNews: View {
     @EnvironmentObject private var model: LauncherModel
     let open: (NewsArticle) -> Void
+    /// Java Edition's page: a card inviting players to this Discord server in place of Bedrock's changelog
+    var discord: URL? = nil
+    /// Java Edition's page: the newest Java release's patch notes in place of Bedrock's changelog
+    var java = false
     @State var news: LauncherNews? = nil
     @State private var message: String?
     @State private var loading = true
     @State private var retry = 0
     @State private var loadedEdition: String?
     @State private var launcherArticle: NewsArticle?
-    private var edition: String { model.selectedBuild?.edition ?? "release" }
+    /// The iOS edition has no changelog of its own here: it shows the Release news, labelled iOS.
+    private var selectedEdition: String { model.selectedBuild?.edition ?? "release" }
+    private var edition: String { java ? "java" : selectedEdition == "ios" ? "release" : selectedEdition }
     private var version: String? { edition == "uwp" ? model.selectedBuild?.version : nil }
     /* Which changelog is showing: one per edition, and one per Windows 10 Edition version. */
     private var newsKey: String { version.map { edition + ":" + $0 } ?? edition }
@@ -43,7 +49,8 @@ struct DashboardNews: View {
     var body: some View {
         DashboardFrame {
             HStack(spacing: 10) {
-                card(article: news?.minecraft, minecraft: true)
+                if java || discord == nil { card(article: news?.minecraft, minecraft: true) }
+                if let discord { discordCard(discord) }
                 card(article: news?.launcher ?? launcherArticle, minecraft: false)
             }
         }
@@ -72,61 +79,109 @@ struct DashboardNews: View {
         }
     }
 
-    private func card(article: NewsArticle?, minecraft: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                if minecraft {
-                    GeometryReader { geometry in
-                        if !model.selectedPath.isEmpty, LauncherImages.gameArtworkPath(model.selectedPath) != nil {
-                            MinecraftArtwork(buildPath: model.selectedPath, violet: edition == "preview")
-                        } else if let image = LauncherImages.asset(.worldsCardBackground) {
-                            Image(nsImage: image).resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                        }
-                    }
-                    Color.black.opacity(0.2)
-                    BuildWordmark(edition: edition).padding(.horizontal, 24).padding(.vertical, 26)
+    private func discordCard(_ invite: URL) -> some View {
+        let title = "Join the Blockintosh Discord for updates, help and the community."
+        return shell {
+            GeometryReader { geometry in
+                if let image = LauncherImages.asset(.discordCard) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else {
-                    LauncherTheme.brandSurface
-                    VStack(spacing: 10) {
-                        BedrockMark().frame(width: 34, height: 34)
-                        VStack(spacing: 6) {
-                            Text("BLOCKINTOSH").font(.system(size: 13, weight: .heavy)).tracking(1.2)
-                            Text("RELEASE NOTES").font(.system(size: 7, weight: .bold)).tracking(1.8)
-                                .foregroundStyle(LauncherTheme.mint)
-                        }
-                    }.padding(16)
+                    Color(red: 0.255, green: 0.31, blue: 0.91)
                 }
-            }.frame(height: 116).clipped().accessibilityHidden(true)
+            }
+        } badge: {
+            badge("SOCIAL")
+        } date: {
+            ""
+        } title: {
+            title
+        } footer: {
+            Spacer(minLength: 0)
+            Button("JOIN NOW") { NSWorkspace.shared.open(invite) }
+                .buttonStyle(MintButtonStyle()).accessibilityLabel("Join now: " + title)
+        }
+    }
+
+    private func badge(_ text: String) -> some View {
+        Text(text).font(.system(size: 7, weight: .heavy)).tracking(1.1)
+            .foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 3)
+            .background(LauncherTheme.badgeFill, in: RoundedRectangle(cornerRadius: LauncherLook.radius(LauncherLook.capsule, 3)))
+    }
+
+    /// one news card: artwork above its badge, date, two-line title and buttons
+    private func shell<Artwork: View, Badge: View, Footer: View>(@ViewBuilder artwork: () -> Artwork, @ViewBuilder badge: () -> Badge,
+                                                                 date: () -> String, title: () -> String,
+                                                                 @ViewBuilder footer: () -> Footer) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // decorative: scaledToFill art reaches past the clip for clicks, up over the Play bar's buttons
+            ZStack { artwork() }.frame(height: 116).clipped().allowsHitTesting(false).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 5) {
-                    Text(minecraft ? (edition == "uwp" ? "WINDOWS 10" : edition.uppercased()) : "LAUNCHER")
-                        .font(.system(size: 7, weight: .heavy)).tracking(1.1)
-                        .foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(LauncherTheme.badgeFill, in: RoundedRectangle(cornerRadius: LauncherLook.radius(LauncherLook.capsule, 3)))
+                    badge()
                     Spacer(minLength: 0)
-                    Text(article?.dateLabel ?? "").font(.system(size: 8)).foregroundStyle(LauncherTheme.muted)
+                    Text(date()).font(.system(size: 8)).foregroundStyle(LauncherTheme.muted)
                 }
-                Text(article?.title ?? (loading ? "Loading the latest news…" : "News unavailable"))
-                    .font(.system(size: 13, weight: .bold)).lineLimit(2)
+                Text(title()).font(.system(size: 13, weight: .bold)).lineLimit(2)
                     .frame(height: 34, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(alignment: .center, spacing: 8) {
-                    if minecraft && message != nil {
-                        Button { retry += 1 } label: {
-                            Label(news?.stale == true ? "SAVED · RETRY" : "RETRY", systemImage: "arrow.clockwise")
-                                .font(.system(size: 7, weight: .bold))
-                        }.buttonStyle(.plain).foregroundStyle(LauncherTheme.muted).disabled(loading)
-                            .help(message ?? "").accessibilityLabel(message ?? "Retry news")
-                    } else if loading && article == nil { ProgressView().controlSize(.mini) }
-                    Spacer(minLength: 0)
-                    Button("READ MORE") { if let article { open(article) } }
-                        .buttonStyle(MintButtonStyle()).disabled(article == nil)
-                        .accessibilityLabel("Read more: " + (article?.title ?? "news unavailable"))
-                }.frame(height: 28)
+                HStack(alignment: .center, spacing: 8) { footer() }.frame(height: 28)
             }.padding(12)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(LauncherTheme.surface)
             .clipShape(RoundedRectangle(cornerRadius: LauncherLook.radius(18, 4)))
+    }
+
+    private func card(article: NewsArticle?, minecraft: Bool) -> some View {
+        shell {
+            if minecraft && java {
+                GeometryReader { geometry in
+                    if let image = LauncherImages.asset(.javaKeyArt) {
+                        Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    }
+                }
+                Color.black.opacity(0.2)
+            } else if minecraft {
+                GeometryReader { geometry in
+                    if !model.selectedPath.isEmpty, LauncherImages.gameArtworkPath(model.selectedPath) != nil {
+                        MinecraftArtwork(buildPath: model.selectedPath, violet: edition == "preview")
+                    } else if let image = LauncherImages.asset(.worldsCardBackground) {
+                        Image(nsImage: image).resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    }
+                }
+                Color.black.opacity(0.2)
+                BuildWordmark(edition: edition).padding(.horizontal, 24).padding(.vertical, 26)
+            } else {
+                LauncherTheme.brandSurface
+                VStack(spacing: 10) {
+                    BedrockMark().frame(width: 34, height: 34)
+                    VStack(spacing: 6) {
+                        Text("BLOCKINTOSH").font(.system(size: 13, weight: .heavy)).tracking(1.2)
+                        Text("RELEASE NOTES").font(.system(size: 7, weight: .bold)).tracking(1.8)
+                            .foregroundStyle(LauncherTheme.mint)
+                    }
+                }.padding(16)
+            }
+        } badge: {
+            badge(minecraft ? (java ? "JAVA EDITION" : edition == "uwp" ? "WINDOWS 10" : selectedEdition == "ios" ? "iOS" : edition.uppercased()) : "LAUNCHER")
+        } date: {
+            article?.dateLabel ?? ""
+        } title: {
+            article?.title ?? (loading ? "Loading the latest news…" : "News unavailable")
+        } footer: {
+            if minecraft && message != nil {
+                Button { retry += 1 } label: {
+                    Label(news?.stale == true ? "SAVED · RETRY" : "RETRY", systemImage: "arrow.clockwise")
+                        .font(.system(size: 7, weight: .bold))
+                }.buttonStyle(.plain).foregroundStyle(LauncherTheme.muted).disabled(loading)
+                    .help(message ?? "").accessibilityLabel(message ?? "Retry news")
+            } else if loading && article == nil { ProgressView().controlSize(.mini) }
+            Spacer(minLength: 0)
+            Button("READ MORE") { if let article { open(article) } }
+                .buttonStyle(MintButtonStyle()).disabled(article == nil)
+                .accessibilityLabel("Read more: " + (article?.title ?? "news unavailable"))
+        }
     }
 }
 
@@ -135,14 +190,15 @@ struct NewsReader: View {
     let back: () -> Void
 
     var body: some View {
-        LauncherPageShell(title: "News", subtitle: article.source + " · " + article.dateLabel) {
+        LauncherPageShell(title: "News", subtitle: article.source + " · " + article.dateLabel, lockBanner: false) {
             Button(action: back) { Label("BACK TO NEWS", systemImage: "arrow.left") }
                 .keyboardShortcut(.escape, modifiers: [])
         } content: {
             VStack(alignment: .leading, spacing: 26) {
                 Text(article.title).font(.system(size: 30, weight: .bold)).tracking(-0.5)
                     .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 15) {
+                // lazy: Java Edition's patch notes run to thousands of lines
+                LazyVStack(alignment: .leading, spacing: 15) {
                     ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
                         HStack(alignment: .top, spacing: 10) {
                             if block.kind == "bullet" { Text("•").foregroundStyle(LauncherTheme.mint) }

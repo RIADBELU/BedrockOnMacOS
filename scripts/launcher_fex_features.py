@@ -5,6 +5,7 @@ Mullion (the x86_64 runtime's matched Mullion, backend `dxmt`).
 """
 from pathlib import Path
 
+import launcher_defaults
 import launcher_graphics as graphics
 import launcher_metalsharp as metalsharp
 
@@ -39,7 +40,7 @@ def setting(lane, feature):
 
 
 def enabled(identifier, feature, lane='fex'):
-    value = graphics.read_settings(identifier).get(setting(lane, feature), False)
+    value = launcher_defaults.value(identifier, setting(lane, feature), False)
     if type(value) is not bool:
         raise ValueError('Invalid graphics preference: ' + feature)
     return value
@@ -55,7 +56,7 @@ def save(identifier, feature, value, lane='fex'):
 
 
 def quality(identifier, lane='fex'):
-    value = graphics.read_settings(identifier).get(setting(lane, 'quality'), DEFAULT_QUALITY)
+    value = launcher_defaults.value(identifier, setting(lane, 'quality'), DEFAULT_QUALITY)
     return value if value in QUALITIES else DEFAULT_QUALITY
 
 

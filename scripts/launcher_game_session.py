@@ -133,6 +133,53 @@ def level_settings(folder):
         return {}
 
 
+# How long one look at the game's open files answers for, while the same game processes run
+INSPECTION_SECONDS = 30
+
+
+def open_world(pids, saves):
+    """(pid, save) for the world whose LevelDB LOCK the game holds open, or None. Raises OSError or TimeoutExpired."""
+    # Paths only; no process environments, command arguments or credentials.
+    result = subprocess.run(['/usr/sbin/lsof', '-nP', '-p', ','.join(map(str, pids)), '-Fpn'],
+                            capture_output=True, text=True, timeout=3)
+    pid = None
+    opened = {}
+    for line in result.stdout.splitlines():
+        if line.startswith('p') and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith('n') and pid:
+            opened.setdefault(pid, set()).add(line[1:])
+    for save in saves:
+        lock = str(Path(save['path']) / 'db/LOCK')
+        holder = next((pid for pid, files in opened.items() if lock in files), None)
+        if holder:
+            return holder, save
+    return None
+
+
+def open_world_throttled(pids, saves, path, now=None):
+    """open_world, asked at most every INSPECTION_SECONDS for the same game processes: lsof lists every file the
+    game has open or mapped, which grows through a session, and the launcher asks every few seconds. Entering or
+    leaving a world shows that much later."""
+    now = time.time() if now is None else now
+    try:
+        cached = json.loads(path.read_text())
+    except (OSError, ValueError):
+        cached = None
+    if (isinstance(cached, dict) and cached.get('pids') == pids and isinstance(cached.get('checkedAt'), (int, float))
+            and 0 <= now - cached['checkedAt'] < INSPECTION_SECONDS):
+        world = cached.get('world')
+        save = next((save for save in saves if save['id'] == world), None) if world else None
+        return (cached['pid'], save) if save and isinstance(cached.get('pid'), int) else None
+    current = open_world(pids, saves)
+    try:
+        atomic_json(path, {'pids': pids, 'checkedAt': now, 'pid': current[0] if current else None,
+                           'world': current[1]['id'] if current else None})
+    except OSError:
+        pass
+    return current
+
+
 def snapshot(prefix, saves):
     pids = game_pids()
     idle = {'running': bool(pids), 'inGame': False, 'label': 'Minecraft',
@@ -142,22 +189,7 @@ def snapshot(prefix, saves):
     current = None
     if pids:
         try:
-            # Paths only; no process environments, command arguments or credentials.
-            result = subprocess.run(['/usr/sbin/lsof', '-nP', '-p', ','.join(map(str, pids)), '-Fpn'],
-                                    capture_output=True, text=True, timeout=3)
-            pid = None
-            opened = {}
-            for line in result.stdout.splitlines():
-                if line.startswith('p') and line[1:].isdigit():
-                    pid = int(line[1:])
-                elif line.startswith('n') and pid:
-                    opened.setdefault(pid, set()).add(line[1:])
-            for save in saves:
-                lock = str(Path(save['path']) / 'db/LOCK')
-                holder = next((pid for pid, files in opened.items() if lock in files), None)
-                if holder:
-                    current = (holder, save)
-                    break
+            current = open_world_throttled(pids, saves, DATA / 'game-sessions' / (scope + '.inspection.json'))
         except (OSError, subprocess.TimeoutExpired):
             idle['inspectionAvailable'] = False
             return idle

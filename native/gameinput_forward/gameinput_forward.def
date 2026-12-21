@@ -1,0 +1,9 @@
+LIBRARY GameInput.dll
+EXPORTS
+    GameInputCreate = GameInputRedist.GameInputCreate
+    GameInputInitialize = GameInputRedist.GameInputInitialize
+    DllCanUnloadNow = GameInputRedist.DllCanUnloadNow
+    DllGetClassObject = GameInputRedist.DllGetClassObject
+    DllRegisterServer = GameInputRedist.DllRegisterServer
+    DllUnregisterServer = GameInputRedist.DllUnregisterServer
+    GetProxyDllInfo = GameInputRedist.GetProxyDllInfo

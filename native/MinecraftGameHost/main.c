@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <string.h>
@@ -35,14 +36,24 @@ static int resolve_runtime(void)
 }
 
 /* Match the installed x64 Wine loader's reserved address ranges before dyld
- * loads frameworks. ntdll reads this exported list during virtual_init. */
+ * loads frameworks. ntdll reads this exported list during virtual_init.
+ * build-game-host.py reads the loader's own WINE_* segments: Blockintosh Wine 9.0's has only WINE_RESERVE, while
+ * the loader this host was first written for also had WINE_TOP_DOWN. Reserving (and offering ntdll) a range its own
+ * loader doesn't lays the process out differently from the runtime Wine was built and tested with. */
 #if defined(__x86_64__)
+#ifndef BOM_TOP_DOWN_RESERVE
+#error "Build with scripts/build-game-host.py, which sets BOM_TOP_DOWN_RESERVE from the Wine loader."
+#endif
 __asm__(".zerofill WINE_RESERVE,WINE_RESERVE,_bom_low_reserve,0x1fffff000");
+#if BOM_TOP_DOWN_RESERVE
 __asm__(".zerofill WINE_TOP_DOWN,WINE_TOP_DOWN,_bom_high_reserve,0x1ff0000");
+#endif
 struct reservation { void *address; size_t size; };
 static const struct reservation ranges[] = {
     {(void *)0x1000, 0x1fffff000},
+#if BOM_TOP_DOWN_RESERVE
     {(void *)0x7ff000000000, 0x1ff0000},
+#endif
     {NULL, 0}
 };
 __attribute__((visibility("default"))) const struct reservation *wine_main_preload_info = ranges;
@@ -87,6 +98,26 @@ int main(int argc, char **argv)
         return 1;
     }
 #if defined(__x86_64__)
+    /* Rosetta reads ROSETTA_ADVERTISE_AVX only when a process starts. Without it, the x86_64 ntdll
+     * (advertise_rosetta_avx) execs again through Wine's bare lib/wine/x86_64-unix/wine loader to set it,
+     * and the game loses this app's identity: macOS lists it as "wine", without Game Mode, the overlay or
+     * the quit shortcuts. Start again as this same host with it set, before Wine is loaded. */
+    int translated = 0;
+    size_t translated_size = sizeof(translated);
+    const char *avx = getenv("ROSETTA_ADVERTISE_AVX");
+    if (!sysctlbyname("sysctl.proc_translated", &translated, &translated_size, NULL, 0) && translated == 1 &&
+        !(avx && !strcmp(avx, "1"))) {
+        char self[PATH_MAX], resolved_self[PATH_MAX];
+        uint32_t self_size = sizeof(self);
+        if (_NSGetExecutablePath(self, &self_size) || !realpath(self, resolved_self)) {
+            fputs("Minecraft Game Mode host: could not resolve its executable.\n", stderr);
+            return 1;
+        }
+        setenv("ROSETTA_ADVERTISE_AVX", "1", 1);
+        execv(resolved_self, argv);
+        perror("Minecraft Game Mode host: could not start again with ROSETTA_ADVERTISE_AVX");
+        return 1;
+    }
     for (unsigned i = 0; ranges[i].size; ++i) {
         if (mmap(ranges[i].address, ranges[i].size, PROT_NONE,
                  MAP_FIXED | MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0) == MAP_FAILED) {

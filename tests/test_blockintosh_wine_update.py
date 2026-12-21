@@ -24,15 +24,16 @@ class WineUpdateTests(unittest.TestCase):
     def test_pins_and_runtime_paths_use_one_release_for_both_architectures(self):
         lock = json.loads((runtime.ROOT / 'sources.lock.json').read_text())
         self.assertEqual(paths.ENGINE_VERSION, runtime.RUNTIME_NAME + '-x86_64')
-        for architecture, suffix in (('arm64', ''), ('x86_64', '_x86_64')):
+        for architecture, suffix in (('arm64', ''), ('x86_64', '_x86_64'), ('intel', '_intel')):
             with self.subTest(architecture=architecture):
                 pin = lock['blockintosh_wine_release' + suffix]
                 integration = lock['metalsharp_blockintosh' + suffix]
-                self.assertEqual(pin['version'], runtime.VERSION)
-                self.assertEqual(pin['tag'], 'v' + runtime.VERSION)
-                self.assertEqual(pin['asset'], 'Blockintosh-Wine-' + runtime.VERSION + '-' + architecture + '.zip')
-                self.assertEqual(integration['blockintoshWine'], runtime.VERSION)
-                self.assertEqual(integration['integration'], runtime.INTEGRATION)
+                version = runtime.INTEL_VERSION if architecture == 'intel' else runtime.VERSION
+                self.assertEqual(pin['version'], version)
+                self.assertEqual(pin['tag'], 'v' + version)
+                self.assertEqual(pin['asset'], 'Blockintosh-Wine-' + version + '-' + architecture + '.zip')
+                self.assertEqual(integration['blockintoshWine'], version)
+                self.assertEqual(integration['integration'], 'blockintosh-wine-' + version)
                 self.assertEqual(integration['architecture'], architecture)
                 self.assertEqual(integration['release'], pin['url'])
                 if architecture == 'arm64':
@@ -117,3 +118,17 @@ class WineUpdateTests(unittest.TestCase):
             for version,expected in (('15.0','d3dmetal-gptk3'),('26.5','d3dmetal-gptk3'),('27.0','d3dmetal')):
                 with patch.object(graphics.platform,'mac_ver',return_value=(version,(),'')):
                     self.assertEqual(graphics.default_backend(),expected)
+
+    def test_gptk4_is_offered_and_kept_from_macos27_on(self):
+        plan=lambda backend: {'id':backend,'experimental':False,'description':'','available':True}
+        with tempfile.TemporaryDirectory() as folder, patch.object(graphics.profiles,'DATA',Path(folder)), \
+                patch.object(graphics,'INTEL',False), patch.object(graphics,'SELECTABLE_BACKENDS',graphics.APPLE_SILICON_BACKENDS), \
+                patch.object(graphics,'runtime_plan',plan), patch.object(graphics.platform,'system',return_value='Darwin'):
+            profile=graphics.profiles.create_profile('Saved on macOS 27')['id']
+            graphics.save_backend(profile,'d3dmetal')
+            for version,plays in (('15.7','d3dmetal-gptk3'),('26.5','d3dmetal-gptk3'),('27.0','d3dmetal'),('28.0','d3dmetal')):
+                with patch.object(graphics.platform,'mac_ver',return_value=(version,(),'')):
+                    self.assertEqual(graphics.read_backend(profile),plays)
+                    offered={b['id']:b['available'] for b in graphics.available_backends()}
+                    self.assertEqual(offered['d3dmetal'],plays=='d3dmetal')
+                    self.assertTrue(offered['d3dmetal-gptk3'] and offered['dxmt'])

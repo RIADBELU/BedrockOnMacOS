@@ -122,6 +122,12 @@ def clear(prefix, edition, identifier, *, emit=print):
     manifest = json.loads((destination / 'manifest.json').read_text())
     manifest['state'] = 'backed-up'
     atomic_json(destination / 'manifest.json', manifest)
+    # every launch with the workaround on makes one: keep the newest few, not one per launch forever
+    try:
+        import launcher_caches
+        launcher_caches.keep_newest_treatment_backups(DATA, identifier, edition)
+    except (OSError, RuntimeError) as error:
+        emit('Older treatment cache backups could not be removed: ' + str(error))
     emit('Backed up and cleared ' + str(len(moved)) + ' treatment cache folders for '
          + edition + '. Backup: ' + str(destination))
     return destination

@@ -41,7 +41,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_first_hidpi_preference_keeps_default_graphics(self):
         display.save(self.profile, True)
-        self.assertEqual(graphics.read_backend(self.profile), 'd3dmetal')
+        self.assertEqual(graphics.read_backend(self.profile), 'dxmt')  # still the automatic default
 
     def test_invalid_preference_and_symlink_are_rejected(self):
         graphics.save_settings(self.profile, {'highDPI': 'true'})

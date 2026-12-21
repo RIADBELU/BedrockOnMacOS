@@ -11,8 +11,6 @@ repeat across updates.
 
 ## Background
 
-- `docs/microsoft-single-sign-in-review.md`: the review of the earlier
-  single sign-in prototype and the defects it reproduced.
 
 ## Implementation direction
 
@@ -59,10 +57,11 @@ with an unvalidated candidate.
   one vault commit after online preparation, duplicate-account rebinding, and
   recovery of unfinished transactions using credential-free journal files.
   No fallback to the old Xodus auth or Xbox device codes.
-- Existing launcher account, onboarding, acquisition, installation verification,
-  and game-launch paths select the broker when unified mode is enabled.
-  Xbox renewal continues through the existing native game integration; rotated
-  host refresh material is written to the combined vault.
+- Both sign-in modes use the broker and Xodus-derived engine. Unified mode is
+  the default and links Store + Xbox in one flow; the persisted onboarding and
+  Settings choice selects separate Store and Xbox flows instead. Xbox renewal
+  continues through the existing native game integration; rotated host refresh
+  material is written to the broker vault.
 - `scripts/build-unified-auth.py`: source staging from the pinned Git archive,
   digest checks on existing patches, fork overlay, vault signing and engine build.
 - `scripts/package-unified-auth.py`: a separate test app with the current pinned
@@ -72,7 +71,8 @@ with an unvalidated candidate.
 - `scripts/build-unified-auth-launcher.py` and conditional Swift UI: the test
   app describes one Microsoft sign-in, uses a combined refresh/removal action,
   and removes the redundant Store-only account button. The launcher is freshly
-  compiled from current Swift sources; normal mode retains its separate flow.
+  compiled from current Swift sources. Onboarding and Settings offer unified
+  versus separate Store/Xbox sign-in, with unified mode as the default.
 - Source opt-in: `BOM_UNIFIED_AUTH=1`. Both this flag and a packaged unified app
   default to `~/Library/Application Support/Blockintosh-UnifiedAuth-Test`.
   `BOM_DATA_DIR` remains an explicit override. Normal builds retain their old

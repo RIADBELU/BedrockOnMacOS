@@ -14,7 +14,7 @@ import launcher_graphics
 import launcher_display
 import launcher_controllers
 import launcher_user_paths
-from launcher_wine_paths import wine_prefix
+from launcher_wine_paths import profile_prefix, wine_prefix
 import launcher_engine
 import launcher_metalsharp as metalsharp
 import launcher_content_migration
@@ -34,7 +34,7 @@ def main(launch_context):
     parser.add_argument("--wine", type=Path, help="Use an independently installed macOS Wine executable")
     parser.add_argument("--wine-dllpath", type=Path, help="External Wine component directory for a custom engine")
     parser.add_argument("--prefix", type=Path, help="Use an isolated experimental Wine prefix")
-    parser.add_argument("--graphics", type=launcher_graphics.canonical_backend, choices=(*launcher_graphics.BACKENDS, "builtin"), help="Defaults to D3DMetal GPTK 4 beta 3")
+    parser.add_argument("--graphics", type=launcher_graphics.canonical_backend, choices=(*launcher_graphics.BACKENDS, "builtin"), help="Defaults to D3DMetal GPTK 4 beta 4")
     parser.add_argument('--gptk4-metal4', action='store_true', help='Diagnostic: reproduce the macOS 27 Metal 4 regression; requires GPTK 4 and an explicit test prefix')
     parser.add_argument('--metalfx', action='store_true', help='Experimental matched GPTK DLSS-to-MetalFX bridge; requires an explicit test prefix and in-game upscaling')
     parser.add_argument('--metalfx-nvidia', action='store_true', help='Experimental NVIDIA vendor/device identity for the MetalFX launch; requires --metalfx')
@@ -57,6 +57,7 @@ def main(launch_context):
     parser.add_argument("--winrt", action="store_true", help="Install experimental WineGDK WinRT classes in the disposable prefix")
     parser.add_argument("--setup-only", action="store_true", help="Verify/install prefix setup without launching Minecraft")
     parser.add_argument("--editor", action="store_true", help="Launch Bedrock Editor using protocol activation")
+    parser.add_argument("--server", help="host or host:port (19132 when left out) to join once Minecraft starts, by protocol activation")
     parser.add_argument("--game-mode", action="store_true", help="Run Minecraft inside the native macOS Game Mode app host")
     parser.add_argument("--hidpi", choices=("on", "off"), default="on" if os.environ.get("BOM_HIDPI") == "1" else "off", help="Render at Retina pixel resolution")
     parser.add_argument('--metal3-fallback', choices=('on', 'off'),
@@ -82,7 +83,10 @@ def main(launch_context):
         metalsharp.require_supported()
     else:
         require_rosetta()
-    launcher_installation.verify(args.game_dir or ROOT / 'artifacts/Minecraft')
+    game_dir = args.game_dir or ROOT / 'artifacts/Minecraft'
+    # Play verified this build a moment ago (launcher_service.py); a direct run verifies it here.
+    if os.environ.get('BOM_INSTALL_VERIFIED') != str(Path(game_dir).resolve()):
+        launcher_installation.verify(game_dir)
     if args.metal_compatibility_library and (not args.experimental_vkd3d_runtime or not args.metal_compatibility_library.resolve().is_file()):
         parser.error('--metal-compatibility-library requires an existing dylib and --experimental-vkd3d-runtime')
     if args.experimental_vkd3d_runtime and (not args.prefix or args.disable_d3d12 or args.engine != ENGINE or args.graphics not in (None, 'builtin')):
@@ -99,22 +103,22 @@ def main(launch_context):
     fex = args.engine == "gamehub-fex" and args.wine is None
     engine = engine_root(args.engine)
     wine = args.wine.resolve() if args.wine else engine / "bin/wine"
-    graphics = args.graphics or ("builtin" if fex or args.experimental_vkd3d_runtime else "d3dmetal")
+    graphics = args.graphics or ("builtin" if fex or args.experimental_vkd3d_runtime else launcher_graphics.DEFAULT)
     if args.engine == metalsharp.ENGINE:
-        if args.graphics not in (None, 'fex-vkd3d', 'fex-mullion'):
-            parser.error('MetalSharp FEX requires its matched VKD3D graphics')
+        if args.graphics not in (None, *launcher_graphics.FEX_BACKENDS):
+            parser.error('MetalSharp FEX requires its matched graphics')
         graphics = args.graphics or 'fex-vkd3d'
-    elif graphics in ('fex-vkd3d', 'fex-mullion'):
+    elif graphics in launcher_graphics.FEX_BACKENDS:
         parser.error('ARM64 graphics requires --engine metalsharp-fex')
     if graphics == 'dxmt' and args.wine_dllpath:
         parser.error('Mullion requires its matched runtime stack; custom DLL paths are unavailable')
     if args.gptk4_metal4 and (not args.prefix or graphics != 'd3dmetal'):
         parser.error('--gptk4-metal4 requires an explicit test prefix and GPTK 4 graphics')
-    if args.gptk_dxr and graphics not in ('d3dmetal', 'd3dmetal-gptk3'):
+    if args.gptk_dxr and graphics not in launcher_graphics.GPTK_BACKENDS:
         parser.error('--gptk-dxr requires GPTK graphics')
     if args.gptk_dlss:
         args.metalfx = args.metalfx_nvidia = True
-    if args.metalfx and (not args.prefix or graphics not in ('d3dmetal', 'd3dmetal-gptk3') or args.wine_dllpath or args.disable_d3d12 or args.experimental_vkd3d_runtime):
+    if args.metalfx and (not args.prefix or graphics not in launcher_graphics.GPTK_BACKENDS or args.wine_dllpath or args.disable_d3d12 or args.experimental_vkd3d_runtime):
         parser.error('--metalfx requires an explicit test prefix and a complete GPTK D3D12 stack')
     if args.metalfx_nvidia and not args.metalfx:
         parser.error('--metalfx-nvidia requires --metalfx')
@@ -156,9 +160,16 @@ def main(launch_context):
     env['GST_PLUGIN_SCANNER_1_0'] = env['GST_PLUGIN_SCANNER']
     # Never inherit Editor mode from a previous launch or the parent shell.
     env.pop('BOM_EDITOR_URI', None)
+    env.pop('BOM_CONNECT_URI', None)
+    if args.editor and args.server:
+        parser.error('--editor and --server can\'t be used together')
     if args.editor:
         scheme = 'minecraft-preview' if launcher_game_host.bundle_for_game(game) == launcher_game_host.PREVIEW_BUNDLE else 'minecraft'
         env['BOM_EDITOR_URI'] = scheme + '://creator/?Editor=true'
+    if args.server:
+        import launcher_bedrock_connect
+        scheme = 'minecraft-preview' if launcher_game_host.bundle_for_game(game) == launcher_game_host.PREVIEW_BUNDLE else 'minecraft'
+        env['BOM_CONNECT_URI'] = launcher_bedrock_connect.uri(args.server, scheme)
     env["BOM_GAME_DIR"] = str(game)
     env["BOM_WINE_EXEC"] = str(wine)
     env["BOM_GDK_DLL"] = str(gdk)
@@ -169,6 +180,10 @@ def main(launch_context):
         env['BOM_GAME_HOST_EXEC'] = str(launcher_game_host.executable(wine, game=game))
 
     env["WINEPREFIX"] = str(wine_prefix(args.prefix or default_prefix(args.engine)))
+    # Wine gets the path above, which is an alias in /private/tmp when the real one has a folder name Wine cannot
+    # use. The profile's library, data recovery and backups compare paths with the profile's own folder, so they get
+    # that folder; WINEPREFIX itself is left as Wine needs it.
+    profile = profile_prefix(env["WINEPREFIX"])
     env["WINEDEBUG"] = args.debug_channels
     env['BOM_GRAPHICS_BACKEND'] = graphics
     env.pop('BOM_EXPERIMENTAL_VKD3D_RUNTIME', None)
@@ -247,17 +262,17 @@ def main(launch_context):
         overrides.extend(plan['overrides'])
         print('Graphics stack:', plan['description'], flush=True)
         env.pop('BOM_METAL_SHADOW_HEAPS', None)
-        if graphics in ('d3dmetal', 'd3dmetal-gptk3') and not args.metalfx_nvidia:
+        if graphics in launcher_graphics.GPTK_BACKENDS and not args.metalfx_nvidia:
             # Blockintosh Wine shows a game that comes with DLSS an NVIDIA GPU, D3DMetal's included (D3DM_VENDOR_ID),
             # and with an NVIDIA GPU Minecraft's ray tracing turns on its own DLSS upscaling. Without the profile's
             # GPTK DLSS, GPTK keeps its own identity (AMD Compatibility Mode), so the game renders at the size it is
             # shown and MetalFX spatial upscaling alone scales it.
             env['D3DM_VENDOR_ID'] = '0x1002'
-        if graphics == 'd3dmetal' and args.gptk_dxr == 'on':
+        if graphics in launcher_graphics.GPTK4_BACKENDS and args.gptk_dxr == 'on':
             # GPTK 4 places acceleration structures and private buffers in shared heaps, which hold neither: the Metal
             # helper makes them in a private twin of the heap (native/metal_shadow_heaps.m)
             env['BOM_METAL_SHADOW_HEAPS'] = '1'
-        if env.get('BOM_METALFX_SPATIAL_FACTOR') and graphics in ('d3dmetal', 'd3dmetal-gptk3'):
+        if env.get('BOM_METALFX_SPATIAL_FACTOR') and graphics in launcher_graphics.GPTK_BACKENDS:
             # the Metal helper upscales the frames D3DMetal presents through Metal 3 command buffers
             env['D3DM_MTL4'] = '0'
             print('MetalFX spatial upscaling: ' + env['BOM_METALFX_SPATIAL_FACTOR'] + 'x; automatic input resolution = output / ' +
@@ -291,7 +306,8 @@ def main(launch_context):
         print('MetalFX test backend: Metal ' + ('4 diagnostic' if args.gptk4_metal4 else '3 compatibility (per-launch override)'), flush=True)
         print(('DLSS via MetalFX enabled for GPTK; select DLSS in the game.' if args.gptk_dlss else
                'Experimental MetalFX bridge enabled; select upscaling in the game. Gameplay is unverified.'), flush=True)
-    if args.disable_d3d12:
+    if args.disable_d3d12 and graphics == 'builtin':
+        # a renderer's plan has its own DirectX 11 rules (launcher_graphics.directx11): its d3d12.dll stays loadable
         env['WINEDLLOVERRIDES'] += ';d3d12,d3d12core=d'
     if args.require_d3d12:
         env['WINEDLLOVERRIDES'] += ';d3d11,d3d10core=d'
@@ -314,14 +330,16 @@ def main(launch_context):
         modules["Windows.Foundation.Metadata.ApiInformation"] = "wintypes"
         modules["Windows.UI.ViewManagement.Core.CoreInputView"] = "windows.ui.core.textinput"
         modules["Microsoft.Windows.Storage.Pickers.FileOpenPicker"] = "blockintosh.pickers"
+        # Structure and world exports: the Windows App SDK's picker in current builds, the UWP one in earlier ones
+        modules["Microsoft.Windows.Storage.Pickers.FileSavePicker"] = "blockintosh.pickers"
         modules["Windows.Storage.Pickers.FileSavePicker"] = "blockintosh.pickers"
         modules["Windows.Storage.StorageFile"] = "blockintosh.pickers"
         for name, module in modules.items():
             entries[r"Software\Microsoft\WindowsRuntime\ActivatableClassId" + "\\" + name] = {
                 "DllPath": "C:\\windows\\system32\\" + module + ".dll", "ThreadingModel": "Both"}
     require_loadable_runtime(wine, env)
-    launcher_shared_content.prepare(env["WINEPREFIX"])
-    retained_user = launcher_user_paths.user_directory(env["WINEPREFIX"])
+    launcher_shared_content.prepare(profile)
+    retained_user = launcher_user_paths.user_directory(profile)
     launcher_engine.prepare(wine, env["WINEPREFIX"], env)
     launcher_controllers.apply(wine, env["WINEPREFIX"], env)
     if graphics != "builtin":
@@ -329,8 +347,8 @@ def main(launch_context):
     roaming = launcher_user_paths.apply(wine, env["WINEPREFIX"], env, user=retained_user)
     configure_registry(wine, env["WINEPREFIX"], env, entries)
     launcher_display.apply(wine, env["WINEPREFIX"], env, args.hidpi == "on")
-    launcher_shared_content.prepare(env["WINEPREFIX"])
-    launcher_content_migration.prepare(wine, env["WINEPREFIX"], env, roaming=roaming)
+    launcher_shared_content.prepare(profile)
+    launcher_content_migration.prepare(wine, profile, env, roaming=roaming)
     # GDK initialization searches the system runtime location, not the game directory.
     system = Path(env["WINEPREFIX"]) / "drive_c/windows/system32"
     if not system.is_dir():
@@ -357,15 +375,19 @@ def main(launch_context):
         if not redist.is_file():
             raise SystemExit("Install the game's bundled Installers/GameInputRedist.msi in this experimental prefix first.")
         # The stock engine's GameInputCreate is a stub. Use the bundled Microsoft
-        # implementation under its import name, only in this disposable prefix.
-        install_component(redist, "GameInput.dll")
+        # implementation, only in this disposable prefix. GameInput.dll forwards
+        # to GameInputRedist.dll (native/gameinput_forward): as a second copy of
+        # it, a client DLL that loads GameInput.dll by name (Latite's SDL) started
+        # a second GameInput beside the game's, which crashed Minecraft.
+        forward = ROOT / "artifacts/dll-injector/gameinput_forward.dll"
+        install_component(forward if forward.is_file() else redist, "GameInput.dll")
         install_component(redist, "GameInputRedist.dll")
         ensure_gameinput_registration(wine, env["WINEPREFIX"], env)
         env["WINEDLLOVERRIDES"] += ";gameinput,gameinputredist=n,b"
     if args.winrt or args.winrt_probe:
         winrt = ROOT / "artifacts/winrt-build/twinapi.appcore.dll"
         if not winrt.is_file():
-            raise SystemExit("Build the WinRT module first with scripts/build-winrt.py.")
+            raise SystemExit("Install the WinRT DLLs first: scripts/winrt_cache.py install.")
         for name in ("twinapi.appcore", "wintypes", "windows.ui.core.textinput", "windows.web", "blockintosh.pickers"):
             install_component(ROOT / "artifacts/winrt-build" / (name + ".dll"), name + ".dll")
         env["WINEDLLOVERRIDES"] += ";twinapi.appcore,wintypes,windows.ui.core.textinput,windows.web,blockintosh.pickers=n,b"
@@ -373,6 +395,10 @@ def main(launch_context):
         print("Prefix setup verified; Minecraft was not launched.", flush=True)
         return
     edition = 'preview' if launcher_game_host.bundle_for_game(game) == launcher_game_host.PREVIEW_BUNDLE else 'release'
+    if not args.gameinput_probe and not args.winrt_probe:
+        # The game prunes premium_cache by itself; put the player's global skin packs back.
+        import launcher_global_skins
+        launcher_global_skins.restore(profile, edition, emit=lambda message: print(message, flush=True))
     if not args.gameinput_probe and not args.winrt_probe and graphics in launcher_graphics.BACKENDS:
         import launcher_treatment_cache
         launcher_treatment_cache.prepare(env['WINEPREFIX'], edition, env,

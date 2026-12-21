@@ -105,6 +105,13 @@ class UploadTests(unittest.TestCase):
         self.uploader().flush()
         self.assertEqual(self.sent, [])
 
+    def test_selected_xbox_account_mismatch_stays_pending(self):
+        self.session.write_text(record())
+        uploader = self.uploader(expected_xuid='2533274899999999')
+        self.assertFalse(uploader.flush())
+        self.assertEqual(self.sent, [])
+        self.assertEqual(uploader.state['offset'], 0)
+
     def test_rejected_tickets_are_minted_again(self):
         self.session.write_text(record())
         calls = []

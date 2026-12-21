@@ -88,9 +88,11 @@ class AccessTests(unittest.TestCase):
              patch.object(store, '_authorization', return_value='XBL3.0 x=uhs;token'), \
              patch.object(store, '_items', side_effect=items), \
              patch('launcher_accounts.resolve', return_value='account'), \
+             patch('launcher_accounts.store_scope', return_value='profile-store'), \
              patch('launcher_auth.license_token', return_value=token) as asked:
             found = store.access('dungeons', 'default')
-        asked.assert_called_once_with('account', '9P8MK4NC0LJB', ['9P8MK4NC0LJB'])
+        asked.assert_called_once_with('account', '9P8MK4NC0LJB', ['9P8MK4NC0LJB'],
+                                      store_scope='profile-store')
         return found['owned'], found['passes']
 
     def test_a_licence_the_collection_cant_see_is_a_purchase_or_a_pass_by_when_it_ends(self):
@@ -116,9 +118,11 @@ class AccessTests(unittest.TestCase):
         legends = {'productId': '9N98Z825TNFW', 'skuId': '0010', 'endDate': '9999-12-31T23:59:59.9999999+00:00'}
         for encode in (False, True):
             with patch('launcher_accounts.resolve', return_value='account'), \
+                 patch('launcher_accounts.store_scope', return_value='profile-store'), \
                  patch('launcher_auth.license_token', return_value=self.licence([legends], encode)):
                 self.assertEqual(store.licence_end('legends', 'default').year, 9999)
         with patch('launcher_accounts.resolve', return_value='account'), \
+             patch('launcher_accounts.store_scope', return_value='profile-store'), \
              patch('launcher_auth.license_token', side_effect=RuntimeError('Microsoft did not issue a licence token.')):
             self.assertIsNone(store.licence_end('legends', 'default'))
         with patch('launcher_accounts.resolve', return_value=None):
@@ -228,6 +232,9 @@ class DownloadTests(unittest.TestCase):
 
     def test_failures_are_explained_and_the_partial_download_is_kept(self):
         for line, message in (('Error: not entitled to this content: no', 'licence'),
+                              # Microsoft's device limit arrives as a refused licence, and is not one
+                              ('Error: not entitled to this content: Device group is full, please remove a device',
+                               'account.microsoft.com/devices/content'),
                               ('not enough free disk space on /Volumes/X', 'free space'),
                               ('not logged in: gone', 'Sign in again')):
             with patch.object(store, 'access', return_value=self.access), self.streamed([line], 1, files=False), \

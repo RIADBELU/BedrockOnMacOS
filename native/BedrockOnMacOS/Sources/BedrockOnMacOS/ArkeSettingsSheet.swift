@@ -179,7 +179,7 @@ struct ArkeSettingsSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("These changes are already saved for this profile. Back to Launcher cancels this launch and keeps the settings.")
                 Text("You can change them in Settings → Runtime. Your choices will be kept on future launches.")
-                if presentation.notice.backend == "d3dmetal" {
+                if ["d3dmetal", "fex-d3dmetal"].contains(presentation.notice.backend) {
                     Text("Metal 4 doesn’t let Arke initialize properly.")
                 }
             }

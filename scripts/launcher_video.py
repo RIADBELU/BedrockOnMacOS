@@ -11,6 +11,8 @@ SETTING = 'videoSettings'
 ENVIRONMENT = 'BOM_VIDEO_SETTINGS'
 HELPER = Path(__file__).resolve().parents[1] / 'artifacts/libBlockintoshMetal.dylib'
 HELPER_ENVIRONMENT = 'BOM_METAL_FRAME_PACING_LIBRARY'
+# the app's "Start in full screen" setting: '0' starts the game in a window
+FULLSCREEN_SETTING = 'BOM_FULLSCREEN_AT_LAUNCH'
 
 
 def clear_helper_injection(env):
@@ -132,7 +134,7 @@ def configure_launch(identifier, env):
 def prepare(prefix, edition, backend, env):
     # An inherited renderer cap must never override this profile, including
     # Unlimited and profiles that have never applied launcher frame pacing.
-    for name in ('D3DM_MAX_FPS', 'BOM_METAL_VSYNC', 'BOM_METAL_MAX_FPS'):
+    for name in ('D3DM_MAX_FPS', 'BOM_METAL_VSYNC', 'BOM_METAL_MAX_FPS', 'BOM_METAL_FULLSCREEN'):
         env.pop(name, None)
     env.pop(HELPER_ENVIRONMENT, None)
     clear_helper_injection(env)
@@ -145,7 +147,13 @@ def prepare(prefix, edition, backend, env):
             raise RuntimeError('The native Metal helper is missing. Rebuild the launcher.')
         env[HELPER_ENVIRONMENT] = str(HELPER)
         env['BOM_METAL_OPAQUE'] = '1'
-        env['BOM_METAL_SURFACE_TRACE'] = '1'
+        # BOM_METAL_SURFACE_TRACE (window and layer state, from a 1 s timer on the game's main thread) is
+        # diagnostic-only now: an explicit environment opt-in passes through.
+        if backend in graphics.APPLE_SILICON_BACKENDS and env.get(FULLSCREEN_SETTING) != '0':
+            # The game starts in macOS's own full screen, on Rosetta and on FEX: the helper puts the game's window
+            # there once, when it first shows, and the player leaves it as with any window. Settings → Display &
+            # performance turns it off (the app passes BOM_FULLSCREEN_AT_LAUNCH=0).
+            env['BOM_METAL_FULLSCREEN'] = '1'
         # Performance sampling is diagnostic-only. An explicit environment
         # opt-in may pass through; ordinary player launches do not enable it.
     if edition not in payload:

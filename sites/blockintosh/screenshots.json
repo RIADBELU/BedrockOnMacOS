@@ -36,5 +36,29 @@
     "src": "assets/feature-controllers.gif",
     "alt": "Full-frame recording of controller navigation in the Blockintosh launcher",
     "caption": "Controller navigation in the launcher. A 10-second demo."
+  },
+  "java": {
+    "src": "assets/feature-java.webp",
+    "alt": "Minecraft: Java Edition key art",
+    "caption": "Minecraft: Java Edition, natively on your Mac.",
+    "kind": "scene"
+  },
+  "ios": {
+    "src": "assets/feature-ios.webp",
+    "alt": "Minecraft artwork for the iOS edition",
+    "caption": "Your own Minecraft for iOS, at your Mac’s resolution.",
+    "kind": "scene"
+  },
+  "games": {
+    "src": "assets/feature-games.webp",
+    "alt": "Minecraft Dungeons II key art",
+    "caption": "More Minecraft, beside your worlds.",
+    "kind": "scene"
+  },
+  "performance": {
+    "src": "assets/feature-performance.png",
+    "alt": "Minecraft characters racing across coloured blocks",
+    "caption": "Quicker to start, easier on your Mac.",
+    "kind": "scene"
   }
 }

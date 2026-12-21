@@ -17,7 +17,8 @@ typedef unsigned int (*GetVoid)(Parameter *, const char *, void **);
 typedef unsigned int (*GetUInt)(Parameter *, const char *, unsigned int *);
 typedef unsigned int (*GetInt)(Parameter *, const char *, int *);
 typedef unsigned int (*Callback)(Parameter *);
-typedef unsigned int (*Init)(unsigned long long, const wchar_t *, ID3D12Device *, const void *, int);
+/* the driver core's Init, not the SDK's: the version is the fourth argument */
+typedef unsigned int (*Init)(unsigned long long, const wchar_t *, ID3D12Device *, int);
 typedef unsigned int (*GetParameters)(Parameter **);
 
 #define FN(type, value) ((type)(void (*)(void))(value))
@@ -46,8 +47,7 @@ int main(int argc, char **argv)
     }
     Init init = FN(Init, GetProcAddress(ngx, "NVSDK_NGX_D3D12_Init"));
     GetParameters capability = FN(GetParameters, GetProcAddress(ngx, "NVSDK_NGX_D3D12_GetCapabilityParameters"));
-    GetParameters allocate = FN(GetParameters, GetProcAddress(ngx, "NVSDK_NGX_D3D12_AllocateParameters"));
-    unsigned int result = init(0x1234, L"C:\\windows\\temp", device, NULL, 0x15);
+    unsigned int result = init(0x1234, L"C:\\windows\\temp", device, 0x15);
     printf("Init %08x\n", result);
     Parameter *parameters = NULL;
     result = capability(&parameters);
@@ -62,9 +62,15 @@ int main(int argc, char **argv)
         printf("no DLSSOptimalSettingsCallback\n");
         return 6;
     }
-    Parameter *settings = NULL;
-    allocate(&settings);
-    if (!settings) settings = parameters;
+    if (!available) {
+        int reason = 0;
+        FN(GetInt, parameters->vtable[11])(parameters, "SuperSampling.FeatureInitResult", &reason);
+        printf("DLSS is not available: %08x\n", (unsigned int)reason); /* bad00004: no nvngx_dlss.dll beside the program */
+        return 7;
+    }
+    /* The callback takes the object it was read from, as NGX_DLSS_GET_OPTIMAL_SETTINGS passes it: GPTK 4's arm64 bridge
+     * keeps the callback in that object, and crashes given another. */
+    Parameter *settings = parameters;
     static const char *names[] = {"performance", "balanced", "quality", "ultra_performance", "ultra_quality", "dlaa"};
     for (int mode = 0; mode < 6; mode++) {
         FN(SetUInt, settings->vtable[4])(settings, "Width", 3840);

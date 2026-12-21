@@ -24,6 +24,7 @@ parser.add_argument('--app', type=Path)
 parser.add_argument('--dll', type=Path, help='Override picker DLL for regression comparisons')
 parser.add_argument('--wine', type=Path, help='Use a specific installed Wine executable')
 parser.add_argument('--save', action='store_true', help='Test the world export/save picker ABI')
+parser.add_argument('--app-sdk', action='store_true', help='With --save: the Windows App SDK save picker current builds use, not the UWP one')
 parser.add_argument('--existing', action='store_true', help='Verify saving over an existing fixture preserves it until the caller writes')
 parser.add_argument('--quit', action='store_true', help='Verify queued WM_QUIT aborts the picker and remains queued')
 parser.add_argument('--cancel', action='store_true')
@@ -36,13 +37,16 @@ backend = args.app.resolve() / 'Contents/Resources/backend' if args.app else ROO
 wine = args.wine or (backend / 'runtime/wine/bin/wine' if args.app else engine_root(ENGINE_ID) / 'bin/wine')
 helper = backend / 'artifacts/BlockintoshFilePicker.app/Contents/MacOS/BlockintoshFilePicker'
 dll = args.dll or backend / 'artifacts/winrt-build/blockintosh.pickers.dll'
-probe = ROOT / 'artifacts/winrt-build' / ('save_picker_probe.exe' if args.save else 'skin_picker_probe.exe')
+probe = ROOT / 'artifacts/winrt-build' / (('app_save_picker_probe.exe' if args.app_sdk else 'save_picker_probe.exe')
+                                         if args.save else 'skin_picker_probe.exe')
 if args.quit and (args.save or args.cancel or args.sequence or not args.transport_only):
     parser.error('--quit requires --transport-only and a single open picker')
 if args.sequence and (args.save or args.cancel or not args.transport_only):
     parser.error('--sequence requires --transport-only and the open picker')
 if (args.sta or args.multi) and args.save:
     parser.error('--sta and --multi are currently supported by the open probe')
+if args.app_sdk and not args.save:
+    parser.error('--app-sdk requires --save')
 if args.existing and not args.save:
     parser.error('--existing requires --save')
 
@@ -76,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='blockintosh-skin-test-', dir='/private/
     env = dict(os.environ, WINEPREFIX=str(prefix), WINEDEBUG='-all', WINEDLLOVERRIDES='winemenubuilder.exe=d;blockintosh.pickers=n,b')
     try:
         registry = {
-            r'Software\Microsoft\WindowsRuntime\ActivatableClassId' + '\\' + ('Windows.Storage.Pickers.FileSavePicker' if args.save else 'Microsoft.Windows.Storage.Pickers.FileOpenPicker'): {
+            r'Software\Microsoft\WindowsRuntime\ActivatableClassId' + '\\' + (('Microsoft.' if args.app_sdk else '') + 'Windows.Storage.Pickers.FileSavePicker' if args.save else 'Microsoft.Windows.Storage.Pickers.FileOpenPicker'): {
                 'DllPath': r'C:\windows\system32\blockintosh.pickers.dll', 'ThreadingModel': 'Both'}}
         registry[r'Software\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Storage.StorageFile'] = {
             'DllPath': r'C:\windows\system32\blockintosh.pickers.dll', 'ThreadingModel': 'Both'}

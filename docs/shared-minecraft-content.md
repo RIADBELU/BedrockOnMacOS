@@ -34,3 +34,18 @@ resumes the transaction; a failed library swap restores the previous library.
 Changed sources or invalid backups stop the launch while retaining all copies.
 Reset refuses an unfinished transaction until launching completes recovery.
 Explicit unregistered development prefixes never join a managed library.
+
+## Home folders Wine cannot name
+
+Wine drops a trailing period or space from every folder name in a path, so a
+profile under a home folder such as `/Users/name.` cannot be given to Wine as
+it is. For those profiles `WINEPREFIX` is a link in a private directory
+(`/private/tmp/blockintosh-wine-<uid>/<hash of the real path>`, mode 0700,
+checked on every launch) that points at the real prefix; nothing is moved or
+copied. The library, data recovery and backups compare paths with the
+profile's own folder, so the launch gives them that folder
+(`launcher_wine_paths.profile_prefix`) and leaves `WINEPREFIX` as Wine needs
+it. Only a link made for exactly that prefix is followed; a prefix linked any
+other way is still refused. Before 0.7.1 build 85 these profiles stopped at
+"Minecraft data recovery must stay inside the selected profile", and their two
+runtimes did not share a library.

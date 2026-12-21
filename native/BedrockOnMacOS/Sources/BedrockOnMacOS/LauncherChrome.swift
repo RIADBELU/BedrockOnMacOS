@@ -6,14 +6,20 @@ import SwiftUI
 
 extension LauncherPage {
     /// The game's tabs, in the header's order; the other pages sit at the bottom of the sidebar.
-    static let gameTabs: [LauncherPage] = [.play, .builds, .worlds, .mods, .profiles]
+    static let gameTabs: [LauncherPage] = [.play, .builds, .worlds, .mods, .profiles, .gameSettings]
     static let launcherPages: [LauncherPage] = [.accounts, .activity, .settings]
-    var isGameTab: Bool { Self.gameTabs.contains(self) }
+    var isGameTab: Bool { Self.gameTabs.contains(self) || isJavaOnly }
+    /// Java Edition's own tabs, which Bedrock and the Navigate menu leave out
+    var isJavaOnly: Bool { self == .resourcePacks || self == .shaders }
+    /// The Navigate menu's name, which tells the two settings pages apart.
+    var menuTitle: String { self == .settings ? "General Settings" : rawValue }
     /// The tab's label: Builds are the launcher's "Installations".
     var tabTitle: String {
         switch self {
         case .builds: "Installations"
         case .activity: "Launch activity"
+        case .settings: "General settings"
+        case .gameSettings: "Settings"
         default: rawValue
         }
     }
@@ -43,6 +49,7 @@ struct LauncherSidebar: View {
                 }
             }.padding(.top, 6)
             Spacer(minLength: 20)
+            partner
             ForEach(LauncherPage.launcherPages) { destination in
                 item(selected: page == destination, label: destination.tabTitle) { navigate(destination) } content: {
                     Image(systemName: destination.symbol).font(.system(size: 15, weight: .medium)).frame(width: 26, height: 26)
@@ -57,6 +64,21 @@ struct LauncherSidebar: View {
         .background(LauncherTheme.sidebar)
         .launcherGlass(cornerRadius: 0)
         .overlay(alignment: .trailing) { Rectangle().fill(Color.black.opacity(LauncherGlass.on ? 0.15 : 0.45)).frame(width: 1) }
+    }
+
+    /// Our hosting partner (VoltraPartner), laid out as a game's row. The arrow says it leaves the launcher.
+    private var partner: some View {
+        item(selected: false, label: VoltraPartner.sidebarTitle + " " + VoltraPartner.sidebarDetail + VoltraPartner.name,
+             action: VoltraPartner.open) {
+            VoltraTile(size: 26, cornerRadius: 5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(VoltraPartner.sidebarTitle).font(.system(size: 11, weight: .heavy))
+                (Text(VoltraPartner.sidebarDetail) + Text(VoltraPartner.name).foregroundStyle(VoltraPartner.yellow))
+                    .font(.system(size: 10, weight: .medium))
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(LauncherTheme.muted)
+        }.help(VoltraPartner.help).accessibilityHint(VoltraPartner.hint)
     }
 
     /// The signed-in account, as the launcher shows it above its games; its menu switches profiles.
@@ -113,7 +135,8 @@ struct LauncherSidebar: View {
 
 struct SidebarItemStyle: ButtonStyle {
     @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         configuration.label.brightness(configuration.isPressed ? -0.04 : hovered ? 0.05 : 0)
             .onHover { hovered = $0 }
     }
@@ -127,6 +150,9 @@ struct LauncherHeader: View {
     let navigate: (LauncherPage) -> Void
     @Namespace private var underline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tab the underline is under. It follows the page in its own animated transaction: pages switch without
+    /// animation (LauncherView.navigate), which would otherwise stop the underline sliding too.
+    @State private var underlined: LauncherPage?
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -139,10 +165,12 @@ struct LauncherHeader: View {
                     ForEach(page.isGameTab ? game.tabs : [page]) { tab in
                         Button { navigate(tab) } label: {
                             Text(page.isGameTab ? game.tabTitle(tab) : tab.tabTitle).font(.system(size: 15, weight: page == tab ? .semibold : .regular))
+                                // one line at its own width: a narrow window must not break "Installations" in two
+                                .lineLimit(1).fixedSize()
                                 .foregroundStyle(page == tab ? Color.white : Color.white.opacity(0.72))
                                 .padding(.bottom, 9)
                                 .overlay(alignment: .bottom) {
-                                    if page == tab {
+                                    if (underlined ?? page) == tab {
                                         Rectangle().fill(LauncherTheme.mint).frame(height: 3)
                                             .matchedGeometryEffect(id: "tab", in: underline)
                                     }
@@ -155,18 +183,14 @@ struct LauncherHeader: View {
                     }
                 }
                 .padding(.leading, -15).padding(.top, -8)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: page)
+                .onAppear { underlined = page }
+                .onChange(of: page) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { underlined = page }
+                }
             }
             Spacer(minLength: 20)
-            HStack(spacing: 12) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(model.gameStatusTitle).font(.system(size: 9, weight: .heavy)).lineLimit(1)
-                        if let subtitle = model.gameStatusSubtitle(at: context.date) {
-                            Text(subtitle).font(.system(size: 9)).monospacedDigit().foregroundStyle(LauncherTheme.muted).lineLimit(1)
-                        }
-                    }.frame(maxWidth: 260, alignment: .trailing)
-                }
+            // The theme and notifications buttons alone, as a pair of round icons (no status text in this look).
+            HStack(spacing: 8) {
                 ThemeButton()
                 AccountNotificationButton(inbox: model.notificationInbox) { navigate(.accounts) }
             }.padding(.bottom, 12)
@@ -199,20 +223,28 @@ struct ThemeButton: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "paintpalette.fill").font(.system(size: 13, weight: .semibold))
-                RoundedRectangle(cornerRadius: 2).fill(selected.face).frame(width: 10, height: 10)
-                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.5)))
+            // A round icon like the notifications bell beside it; the theme's colour is its corner badge, where the
+            // bell shows its unread count.
+            ZStack {
+                Circle().fill(LauncherTheme.frame)
+                if let palette = LauncherImages.asset(.themePalette) {
+                    // one point per pixel keeps the 20×20 palette sharp, at the bell's visual size
+                    Image(nsImage: palette).renderingMode(.template).interpolation(.none).resizable()
+                        .frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: "paintpalette.fill").font(.system(size: 16, weight: .semibold))
+                }
             }
-            .foregroundStyle(Color.white.opacity(0.85))
-            .padding(.horizontal, 10).frame(height: 30)
-            .background(LauncherTheme.button, in: RoundedRectangle(cornerRadius: LauncherGlass.radius(3, glass: 15), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: LauncherGlass.radius(3, glass: 15), style: .continuous)
-                .strokeBorder(Color.white.opacity(LauncherGlass.on ? 0 : 0.10)))
-            .launcherGlass(cornerRadius: 15, interactive: true)
-            .contentShape(Rectangle())
+            .foregroundStyle(Color.white.opacity(0.9))
+            .frame(width: 44, height: 44)
+            .overlay(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: 2).fill(selected.face).frame(width: 11, height: 11)
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(LauncherTheme.frame, lineWidth: 2))
+                    .offset(x: -3, y: -3)
+            }
+            .contentShape(Circle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .menuStyle(.button).buttonStyle(RailButtonStyle()).menuIndicator(.hidden).fixedSize()
         .help("Theme: " + selected.title + (glass ? " · Liquid Glass" : ""))
         .accessibilityLabel("Theme")
         .accessibilityValue(selected.title)
@@ -237,17 +269,20 @@ struct ThemeButton: View {
     }
 }
 
-/// The big Play button: a raised green block with heavy white type.
+/// The big Play button: a raised green block with heavy white type. As the Stop button while a game runs, red
+/// whatever the theme.
 struct PlayButtonStyle: ButtonStyle {
+    var stop = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { styledBody(configuration: configuration).launcherPointer() }
+    @ViewBuilder private func styledBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 21, weight: .heavy)).tracking(1.5)
             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.55))
             .shadow(color: .black.opacity(enabled ? LauncherGlass.shadow(0.45) : 0), radius: LauncherGlass.on ? 2 : 0, x: LauncherGlass.on ? 0 : 1, y: LauncherGlass.on ? 1 : 2)
-            .background { if !LauncherGlass.on { BlockBevel(pressed: configuration.isPressed, hovered: hovered, enabled: enabled, bevel: 5) } }
-            .launcherGlass(cornerRadius: 26, tint: enabled ? LauncherTheme.green.opacity(0.85) : nil, interactive: enabled)
+            .background { if !LauncherGlass.on { BlockBevel(pressed: configuration.isPressed, hovered: hovered, enabled: enabled, bevel: 5, accent: stop ? .red : nil) } }
+            .launcherGlass(cornerRadius: 26, tint: enabled ? (stop ? LauncherAccent.red.face : LauncherTheme.green).opacity(0.85) : nil, interactive: enabled)
             .offset(y: configuration.isPressed && !LauncherGlass.on ? 2 : 0)
             .onHover { hovered = $0 }
     }
@@ -259,8 +294,15 @@ extension InstalledBuild {
         switch edition {
         case "preview": "Minecraft Preview"
         case "uwp": "Windows 10 Edition"
+        case "ios": "Minecraft for iOS"
         default: "Minecraft Release"
         }
+    }
+
+    /// A kept iOS edition copy: its folder holds the checked IPA and its receipt (scripts/launcher_ios_acquire.py).
+    static func isIOSFolder(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("Minecraft.ipa").path) &&
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent("receipt.json").path)
     }
 }
 

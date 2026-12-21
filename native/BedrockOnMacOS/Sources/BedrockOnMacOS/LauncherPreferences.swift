@@ -4,7 +4,9 @@ enum LauncherPreferences {
     static let diagnosticMigration = "normalLauncherPreferencesImported.v1"
     static let inheritedKeys = [
         "onboardingCompleted.v1", "profile", "engine", "selectedBuildPath", "profileBuildPaths",
-        "metalHUD", "verboseLogging", "latencyTrace", "tripleBuffering", "discordPresence", "discordShowLauncher", "discordShareActivity"
+        "metalHUD", "verboseLogging", "latencyTrace", "tripleBuffering", "backgroundFrameCap", "backgroundFPS", "discordPresence", "discordShowLauncher", "discordShareActivity",
+        // LauncherPowerSettings
+        "batterySaver", "batterySaverFPS", "lowerFPSWhenHot", "startFullScreen"
     ]
 
     static func buildPath(for profile: String, fallback: String, defaults: UserDefaults = .standard) -> String {

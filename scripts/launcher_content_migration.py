@@ -134,11 +134,15 @@ def merge(source, destination):
 
 
 def recover(prefix, roaming, emit=print):
-    try:
-        relative = Path(roaming).absolute().relative_to(Path(prefix).absolute())
-    except ValueError:
-        raise RuntimeError('Minecraft data recovery must stay inside the selected profile.') from None
-    prefix = Path(prefix).resolve()
+    # The prefix may reach here through a link (the alias Wine is given for a home folder
+    # whose name ends in a period or space, /var for /private/var) while the AppData path
+    # was worked out from the resolved prefix, or the other way round. Accept either
+    # spelling of the same folder; it is then rebuilt under the resolved prefix and every
+    # component is checked there, so nothing outside the profile can be named this way.
+    given, prefix, roaming = Path(prefix).absolute(), Path(prefix).resolve(), Path(roaming).absolute()
+    relative = next((roaming.relative_to(base) for base in (given, prefix) if roaming.is_relative_to(base)), None)
+    if relative is None or '..' in relative.parts:
+        raise RuntimeError('Minecraft data recovery must stay inside the selected profile.')
     roaming = local_path(prefix / relative, prefix)
     backups = []
     for edition in EDITIONS:

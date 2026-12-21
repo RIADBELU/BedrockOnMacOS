@@ -67,18 +67,43 @@ struct EnhancementSnapshot: Decodable {
     /// player-chosen DLLs loaded into Minecraft once it is running (separate from LeviLamina)
     struct DLLInjection: Decodable {
         struct DLL: Decodable, Identifiable {
+            /// where a client DLL Blockintosh downloaded came from (Get Latite, Get Flarial)
+            struct Source: Decodable {
+                let client: String
+                var label: String? = nil
+                var origin: String? = nil
+            }
             let file: String
             let enabled: Bool
             let size: Int64
+            var source: Source? = nil
             var id: String { file }
         }
         let enabled: Bool
         let delaySeconds: Int
+        /// Minecraft starts with DirectX 11 while DLLs load (for a client DLL that doesn't show on DirectX 12)
+        var directx11: Bool? = nil
         let dlls: [DLL]
         let helperAvailable: Bool
         var folder: String? = nil
     }
     var dllInjection: DLLInjection? = nil
+}
+/// client DLLs from their own release pages, for DLL injection (enhancement-dll-client-check-update)
+struct DLLClients: Decodable {
+    struct Client: Decodable, Identifiable {
+        let id: String
+        let name: String
+        let origin: String
+        var installedFile: String? = nil
+        var installedLabel: String? = nil
+        var latestLabel: String? = nil
+        var updateAvailable: Bool? = nil
+        /// the client doesn't list this Minecraft build
+        var warning: String? = nil
+        var error: String? = nil
+    }
+    let clients: [Client]
 }
 /// the LeviLamina releases one build can use (enhancement-levilamina-versions): each is made for one Minecraft build,
 /// as its manifest's client runtime data names it
@@ -141,6 +166,8 @@ struct EnhancementsView: View {
     // the preset chosen next replaces the installed one (Change preset…)
     @State private var replacingPreset = false
     @State private var removingDLL: EnhancementSnapshot.DLLInjection.DLL?
+    // Latite and Flarial: installed, newest release, update (checked on their release pages at most hourly)
+    @State private var dllClients: DLLClients?
     // LeviLamina's version picker: the releases for this build, the one chosen to install, a switch to confirm
     @State private var leviVersions: LeviLaminaVersions?
     @State private var leviChoice: String?
@@ -150,6 +177,7 @@ struct EnhancementsView: View {
     private var context: String { model.selectedProfileID + "|" + model.engine + "|" + model.selectedPath }
     private var loadKey: String { context + "|\(model.busy)|\(retry)|\(statusRefresh)" }
     private var leviKey: String { context + "|\(model.busy)|\(retry)|\(selectedID == "levilamina")" }
+    private var clientsKey: String { context + "|\(model.busy)|\(retry)|\(selectedID == "dll-injection")" }
     private var canChange: Bool { model.canOperate && model.selectedBuild != nil && snapshot != nil }
 
     private let previewSnapshot: EnhancementSnapshot?
@@ -247,7 +275,21 @@ struct EnhancementsView: View {
                 leviVersions = nil
             }
         }
-        .onChange(of: context) { snapshot = nil; removing = nil; pack = ""; fog = 1; emissivity = 1; roughness = 1; leviVersions = nil; leviChoice = nil }
+        .task(id: clientsKey) {
+            guard previewSnapshot == nil, !model.busy, model.selectedBuild != nil, selectedID == "dll-injection" else { return }
+            let current = context
+            do {
+                let next = try await model.request(["enhancement-dll-client-check-update", "--game-dir", model.selectedPath],
+                                                   as: DLLClients.self)
+                try Task.checkCancellation()
+                guard current == context else { return }
+                dllClients = next
+            } catch {
+                guard !Task.isCancelled, current == context else { return }
+                dllClients = nil
+            }
+        }
+        .onChange(of: context) { snapshot = nil; removing = nil; pack = ""; fog = 1; emissivity = 1; roughness = 1; leviVersions = nil; leviChoice = nil; dllClients = nil }
         .confirmationDialog("Switch LeviLamina to \(switchingLevi ?? "")?", isPresented: Binding(get: { switchingLevi != nil }, set: { if !$0 { switchingLevi = nil } })) {
             if let version = switchingLevi {
                 Button(leviIsNewer(version) ? "Upgrade" : "Downgrade") { installLevi(version, replace: true) }
@@ -651,6 +693,9 @@ struct EnhancementsView: View {
                 }.buttonStyle(LauncherButtonStyle(fillWidth: true)).disabled(!canChange || injection.dlls.isEmpty)
             }
         }
+        if injection.helperAvailable, let clients = dllClients?.clients, !clients.isEmpty {
+            dllClientButtons(clients)
+        }
         if !injection.helperAvailable {
             LauncherNote("The injector helper is missing from this Blockintosh build. Reinstall Blockintosh to use DLL injection.")
         } else if !injection.enabled && !injection.dlls.isEmpty {
@@ -667,6 +712,12 @@ struct EnhancementsView: View {
                 }
             }.fixedSize().frame(width: 150, alignment: .trailing).accessibilityLabel("Load after start")
         }.disabled(!canChange)
+        LauncherNote("How long to wait once Minecraft has started before loading the DLLs, in list order. If a client crashes the game as it starts, try a longer wait.")
+        LauncherToggle(title: "DirectX 11",
+                       detail: "Starts Minecraft with DirectX 11 while DLLs load, for a client that doesn’t show on DirectX 12. Ray tracing, DLSS, MetalFX and shader packs stay off. GPTK 4 and GPTK 3 only; other renderers ignore it.",
+                       isOn: Binding(get: { injection.directx11 ?? false }, set: { on in
+                           dllOperation(["enhancement-dll-setting", "--directx11", on ? "on" : "off"], title: "Saving")
+                       }), more: SettingsHelp.directX11).disabled(!canChange)
         if injection.dlls.isEmpty {
             LauncherNote("No DLLs yet. Add a 64-bit (x64) .dll; it loads into Minecraft the next time you play.")
         } else {
@@ -682,8 +733,13 @@ struct EnhancementsView: View {
                         }.buttonStyle(.plain).help(dll.enabled ? "Loads at launch. Click to skip it." : "Skipped. Click to load it at launch.")
                             .accessibilityLabel((dll.enabled ? "Skip " : "Load ") + dll.file)
                         Text("\(index + 1)").font(.system(size: 10, design: .monospaced)).foregroundStyle(LauncherTheme.muted)
-                        Text(dll.file).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                            .opacity(dll.enabled ? 1 : 0.55)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(dll.file).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                            if let source = dll.source {
+                                Text((source.label ?? dll.file) + (source.origin.map { " (from \($0))" } ?? ""))
+                                    .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
+                            }
+                        }.opacity(dll.enabled ? 1 : 0.55)
                         Spacer(minLength: 4)
                         Text(ByteCountFormatter.string(fromByteCount: dll.size, countStyle: .file))
                             .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
@@ -698,6 +754,35 @@ struct EnhancementsView: View {
             LauncherAction(title: "Open DLL folder", symbol: "folder") { model.reveal(folder) }
         }
         LauncherNote("DLLs load in this order once Minecraft is running; Activity shows whether each one loaded. Only add DLLs you trust.")
+    }
+    /// Get Latite, Get Flarial: each from its own release page, or its update once that page has a newer DLL
+    @ViewBuilder private func dllClientButtons(_ clients: [DLLClients.Client]) -> some View {
+        if !(operationID == "dll-injection" && model.busy) {
+            HStack(spacing: 8) {
+                ForEach(clients) { client in
+                    let current = client.installedFile != nil && client.updateAvailable != true
+                    Button {
+                        guard canChange else { return }
+                        operationID = "dll-injection"
+                        operationTitle = client.installedFile == nil ? "Getting " + client.name : "Updating " + client.name
+                        model.run(["enhancement-dll-client-install", "--game-dir", model.selectedPath, "--client", client.id],
+                                  label: operationTitle)
+                    } label: {
+                        Label(client.installedFile == nil ? "GET \(client.name.uppercased())" :
+                                client.updateAvailable == true ? "UPDATE \(client.name.uppercased())" : client.name.uppercased(),
+                              systemImage: client.installedFile == nil ? "arrow.down.circle" :
+                                client.updateAvailable == true ? "arrow.triangle.2.circlepath" : "checkmark.circle")
+                            .fixedSize(horizontal: true, vertical: false)
+                    }.buttonStyle(LauncherButtonStyle(fillWidth: true)).disabled(!canChange || current)
+                        .help(current ? "\(client.installedLabel ?? client.name) is up to date." :
+                                client.updateAvailable == true ? "\(client.latestLabel ?? "A newer version") is out. Replaces \(client.installedFile ?? client.name)." :
+                                "Downloads \(client.latestLabel ?? client.name) from \(client.origin) into this list.")
+                }
+            }
+        }
+        ForEach(clients.compactMap(\.warning), id: \.self) { LauncherNote($0) }
+        LauncherNote("Downloaded from the client’s own GitHub releases or website. Blockintosh doesn’t host or change them. Some servers don’t allow client mods.")
+        LauncherNote("Flarial v3 and beta need a sign-in through Flarial’s own launcher, so they aren’t available here yet.")
     }
     private func dllOperation(_ arguments: [String], title: String) {
         guard canChange else { return }
@@ -844,6 +929,7 @@ struct EnhancementsView: View {
                 tuningSlider("Fog distance", value: $fog)
                 tuningSlider("Emissivity", value: $emissivity)
                 tuningSlider("Roughness", value: $roughness)
+                LauncherNote("Each multiplies the pack’s own values; 1× leaves them as they are. Fog distance: higher pushes fog further away. Emissivity: higher makes glowing blocks brighter. Roughness: higher looks more matte, lower shinier.")
                 HStack {
                     if operationID == "vanillartx-tuner" && model.busy {
                         LauncherLoadingButton(title: "APPLYING", symbol: "slider.horizontal.3")

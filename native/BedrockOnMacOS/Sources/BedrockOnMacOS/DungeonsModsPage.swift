@@ -96,6 +96,9 @@ struct InstalledDungeonsMod: Decodable, Identifiable, Equatable {
     let files: [String]
     let size: Int
     var complete: Bool? = nil
+    /// Why the game can't load it: made for an earlier version of the game (launcher_dungeons_mods.OUTDATED), so
+    /// Blockintosh leaves it out of the launch
+    var problem: String? = nil
     var sourceLabel: String {
         switch provider {
         case "nexus": "Nexus Mods"
@@ -421,9 +424,9 @@ struct DungeonsModsPage: View {
                             .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
                     }
                     Spacer()
-                    Text(mod.inGameFolder ? "GAME FOLDER" : mod.complete == false ? "FILES MISSING" : "INSTALLED")
+                    Text(mod.problem != nil ? "NEEDS UPDATE" : mod.inGameFolder ? "GAME FOLDER" : mod.complete == false ? "FILES MISSING" : "INSTALLED")
                         .font(.system(size: 8, weight: .heavy)).tracking(0.8)
-                        .foregroundStyle(mod.complete == false ? LauncherTheme.sand : LauncherTheme.mint)
+                        .foregroundStyle(mod.complete == false || mod.problem != nil ? LauncherTheme.sand : LauncherTheme.mint)
                 }.padding(.vertical, 14).padding(.leading, 14).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("View \(mod.name), from \(mod.sourceLabel)")
             Button { model.reveal(mod.path) } label: { Image(systemName: "folder") }
@@ -491,6 +494,8 @@ private struct DungeonsModDetailPage: View {
     @State private var filePage = 0
     @State private var screenshotIndex = 0
     @State private var installingFile: Int?
+    /// The installed mod the UNINSTALL button asked about, until the confirmation is answered
+    @State private var uninstalling: InstalledDungeonsMod?
     private var installedMods: [InstalledDungeonsMod] { (model.dungeonsMods[game.rawValue] ?? []).filter { $0.project == project.id } }
     private var website: URL? { dungeonsModWebsite(detail?.websiteUrl ?? files?.websiteUrl) }
     private var running: Bool { model.dungeonsGameRunning[game.rawValue] == true }
@@ -585,6 +590,14 @@ private struct DungeonsModDetailPage: View {
         }
         .onChange(of: model.nexusAccount) { filesRetry += 1 }
         .onExitCommand(perform: back)
+        .confirmationDialog("Uninstall \(uninstalling?.name ?? "this mod")?",
+                            isPresented: Binding(get: { uninstalling != nil }, set: { if !$0 { uninstalling = nil } }),
+                            titleVisibility: .visible, presenting: uninstalling) { mod in
+            Button("Uninstall mod", role: .destructive) { model.removeDungeonsMod(game, mod) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It stops loading in \(game.accessibilityName). Its files are kept in Blockintosh’s removed-mods folder for recovery; your game folder isn’t touched.")
+        }
     }
 
     private var hero: some View {
@@ -694,7 +707,8 @@ private struct DungeonsModDetailPage: View {
     }
 
     private func fileRow(_ file: DungeonsModFile, files: DungeonsModFiles) -> some View {
-        let installed = installedMods.contains { $0.file == file.id }
+        let installedMod = installedMods.first { $0.file == file.id }
+        let installed = installedMod != nil
         let fileWebsite = dungeonsModWebsite(file.websiteUrl)
         let keyMissing = game == .dungeons2 && files.account?.configured != true
         return VStack(alignment: .leading, spacing: 10) {
@@ -715,8 +729,16 @@ private struct DungeonsModDetailPage: View {
                 if installed { Label("Installed", systemImage: "checkmark.circle.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(LauncherTheme.mint) }
                 else if let note = file.note { Text(note).font(.system(size: 10)).foregroundStyle(LauncherTheme.muted) }
                 Spacer()
-                if installed {
-                    Text("INSTALLED").font(.system(size: 10, weight: .bold)).foregroundStyle(LauncherTheme.muted)
+                if let installedMod {
+                    if installedMod.inGameFolder {
+                        // Blockintosh doesn't change the game folder: such a mod is removed there, in Finder
+                        Text("IN GAME FOLDER").font(.system(size: 10, weight: .bold)).foregroundStyle(LauncherTheme.muted)
+                    } else {
+                        Button("UNINSTALL") { uninstalling = installedMod }
+                            .buttonStyle(MintButtonStyle(stop: true)).disabled(!model.canOperate || running)
+                            .help(running ? "Close the game to uninstall mods." : "Uninstall this mod. It asks first.")
+                            .accessibilityLabel("Uninstall \(installedMod.name) from \(game.accessibilityName)")
+                    }
                 } else if files.download == "website", let fileWebsite {
                     if game == .dungeons2 {
                         Button("MOD MANAGER DOWNLOAD") { NSWorkspace.shared.open(fileWebsite) }
@@ -760,6 +782,9 @@ private struct InstalledDungeonsModPage: View {
                         : "Blockintosh loads this mod from its own library each time you play: it’s linked into the game’s ~mods folder in the launch folder, and your game folder isn’t changed.")
                     if mod.complete == false {
                         LauncherNote("Some of this mod’s files are missing from its folder. Remove it and install it again.")
+                    }
+                    if let problem = mod.problem {
+                        LauncherNote(problem)
                     }
                     LauncherDetails(title: "Files") {
                         ForEach(mod.files, id: \.self) { name in LauncherNote("~mods/" + name).textSelection(.enabled) }

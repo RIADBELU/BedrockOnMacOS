@@ -81,6 +81,36 @@ class MetalFXTests(unittest.TestCase):
                              (self.wine / 'x86_64-windows/nvngx-on-metalfx.dll').read_bytes())
         self.assertEqual(self.snapshot(), original)
 
+    def test_stage_has_the_dlss_module_gptk4_beta4_turns_dlss_on_for(self):
+        for supplied in (None, 'NVNGX_DLSS.dll'):
+            with self.subTest(supplied=supplied):
+                stage = self.root / ('stage-' + str(supplied))
+                stage.mkdir()
+                if supplied:
+                    (stage / supplied).write_bytes(b'the game\'s own')
+                with launcher_metalfx.launch_environment(self.plan, {}) as env:
+                    launcher_metalfx.stage_bridge(env, stage)
+                modules = [path for path in stage.iterdir() if path.name.casefold() == 'nvngx_dlss.dll']
+                self.assertEqual([path.read_bytes() for path in modules], [b'the game\'s own' if supplied else b''])
+        without = self.root / 'without-dlss'
+        without.mkdir()
+        launcher_metalfx.stage_bridge({}, without)
+        self.assertEqual(list(without.iterdir()), [])
+
+    def test_gptk4_on_fex_uses_its_arm64_bridge(self):
+        wine = self.root / 'runtime/wine'
+        for folder, suffix in (('aarch64-windows', '.dll'), ('aarch64-unix', '.so')):
+            (wine / folder).mkdir(parents=True)
+            for stem in ('nvngx-on-metalfx', 'nvapi64'):
+                (wine / folder / (stem + suffix)).write_bytes((folder + stem).encode())
+        plan = {'id': 'fex-d3dmetal', 'environment': {'D3DMETAL_RUNTIME_DIR': str(wine.parent)}}
+        stage = self.root / 'fex-stage'
+        stage.mkdir()
+        with launcher_metalfx.launch_environment(plan, {}, nvidia=True) as env:
+            launcher_metalfx.stage_bridge(env, stage)
+            self.assertEqual((stage / '_nvngx.dll').read_bytes(), b'aarch64-windowsnvngx-on-metalfx')
+            self.assertEqual(env['D3DM_VENDOR_ID'], '0x10de')
+
     def test_sdk_core_staging_preserves_game_supplied_core(self):
         for name in ('NVNGX.DLL', '_NVNGX.DLL'):
             with self.subTest(name=name):

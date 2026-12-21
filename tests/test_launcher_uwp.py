@@ -39,6 +39,7 @@ class UWPTests(unittest.TestCase):
         record = lambda path: ({'path': str(path), 'version': Path(path).name[6:], 'edition': 'uwp'}
                                if Path(path) in builds else None)
         with patch.object(service, 'ARTIFACTS', artifacts), patch.object(uwp, 'enabled', return_value=True), \
+                patch.object(service.ios, 'enabled', return_value=False), \
                 patch.object(uwp, 'record', side_effect=record), \
                 patch.object(uwp, 'installed', return_value=[record(build) for build in builds]):
             listed = service.installed_games()
@@ -119,10 +120,59 @@ class UWPTests(unittest.TestCase):
             with patch.object(uwp, 'record', return_value=build), patch.object(uwp, 'prepare_prefix', return_value=self.folder), \
                     patch.object(uwp, 'launch_environment', return_value={'WINEDLLOVERRIDES': '', 'BLOCKINTOSH_STORE_LICENCE': 'verified'}), \
                     patch('launcher_process.run_streamed', side_effect=lambda command, env, cwd: seen.update(env) or 0), \
-                    patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
+                    patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'setup_controllers'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
                     patch.object(uwp, 'hosted', return_value=['wine', 'game.exe']), patch('builtins.print'):
                 uwp.play(game, 'default', licensed=licensed)
             self.assertEqual(seen.get('BLOCKINTOSH_STORE_LICENCE'), 'verified' if licensed else None)
+
+    def test_the_games_output_goes_to_the_launchs_persistent_log(self):
+        game = self.folder / 'build'
+        build = {'version': '0.14.0.1', 'executable': 'Minecraft.Win10.DX11.exe'}
+        for launch, expected in (({'BOM_LAUNCH_LOG': '/logs/launch.log', 'BOM_LAUNCH_ATTEMPT': 'a1', 'OTHER': 'x'},
+                                  ('/logs/launch.log', 'a1')), (None, (None, None))):
+            seen = {}
+            with patch.object(uwp, 'record', return_value=build), patch.object(uwp, 'prepare_prefix', return_value=self.folder), \
+                    patch.object(uwp, 'launch_environment', return_value={'WINEDLLOVERRIDES': '', 'BOM_LAUNCH_LOG': '/stale'}), \
+                    patch('launcher_process.run_streamed', side_effect=lambda command, env, cwd: seen.update(env) or 0), \
+                    patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'setup_controllers'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
+                    patch.object(uwp, 'hosted', return_value=['wine', 'game.exe']), patch('builtins.print'):
+                uwp.play(game, 'default', launch_env=launch)
+            self.assertEqual((seen.get('BOM_LAUNCH_LOG'), seen.get('BOM_LAUNCH_ATTEMPT')), expected)
+            self.assertNotIn('OTHER', seen)
+
+    def test_a_prefix_from_another_wine_is_updated_before_anything_with_a_short_timeout_runs(self):
+        import os
+        engine = self.folder / 'engine'
+        (engine / 'bin').mkdir(parents=True)
+        (engine / 'share/wine').mkdir(parents=True)
+        wine, inf = engine / 'bin/wine', engine / 'share/wine/wine.inf'
+        inf.touch()
+        os.utime(inf, (1796602303, 1796602303))
+        prefix = self.folder / 'prefix'
+        prefix.mkdir()
+        self.assertFalse(uwp.prefix_outdated(prefix, wine))              # a new prefix: prepared by its stamp
+        (prefix / '.update-timestamp').write_text('1796602303\n')
+        self.assertFalse(uwp.prefix_outdated(prefix, wine))
+        (prefix / '.update-timestamp').write_text('disable\n')
+        self.assertFalse(uwp.prefix_outdated(prefix, wine))
+        (prefix / '.update-timestamp').write_text('1790000000\n')        # left by an earlier Blockintosh Wine
+        self.assertTrue(uwp.prefix_outdated(prefix, wine))
+        self.assertFalse(uwp.prefix_outdated(prefix, self.folder / 'missing/bin/wine'))
+
+        (prefix / '.blockintosh-uwp-overlay').write_text('overlay')
+        for timestamp, commands in (('1790000000', 2), ('1796602303', 0)):
+            (prefix / '.update-timestamp').write_text(timestamp + '\n')
+            with patch.object(uwp, 'prefix_for', return_value=prefix), patch.object(uwp, 'resolve_backend', return_value='d3dmetal'), \
+                    patch.object(uwp, 'launch_environment', return_value={}), patch.object(uwp, 'wine_for', return_value=wine), \
+                    patch.object(uwp, 'overlay_record', return_value='overlay'), patch.object(uwp, 'register') as register, \
+                    patch.object(uwp.subprocess, 'run') as run, patch('builtins.print') as say:
+                self.assertEqual(uwp.prepare_prefix('default', 'd3dmetal'), prefix)
+            self.assertEqual(run.call_count, commands)
+            if commands:
+                self.assertEqual(run.call_args_list[0].args[0], [str(wine), 'wineboot', '-u'])
+                self.assertEqual(run.call_args_list[0].kwargs['timeout'], 900)
+                self.assertIn('Updating', say.call_args.args[0])
+                register.assert_called_once()
 
     def test_fex_launch_runs_in_its_host_against_the_linked_runtime(self):
         import launcher_game_host, launcher_metalsharp, launcher_overlay
@@ -231,7 +281,7 @@ class UWPTests(unittest.TestCase):
             with patch.object(uwp, 'record', return_value=build), patch.object(uwp, 'prepare_prefix', return_value=self.folder), \
                     patch.object(uwp, 'launch_environment', return_value={'WINEDLLOVERRIDES': '', 'MTL_HUD_ENABLED': '1'}), \
                     patch('launcher_process.run_streamed', side_effect=lambda command, env, cwd: seen.update(env) or 0), \
-                    patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
+                    patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'setup_controllers'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
                     patch.object(uwp, 'hosted', return_value=['wine', 'game.exe']), patch('builtins.print'):
                 uwp.play(game, 'default', metal_hud=hud)
             self.assertEqual(seen.get('MTL_HUD_ENABLED'), '1' if hud else None)
@@ -264,7 +314,7 @@ class UWPTests(unittest.TestCase):
             return 137
         with patch.object(uwp, 'record', return_value=build), patch.object(uwp, 'prepare_prefix', return_value=self.folder), \
                 patch.object(uwp, 'launch_environment', return_value={'WINEDLLOVERRIDES': ''}), \
-                patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
+                patch.object(uwp, 'renderer_settings'), patch.object(uwp, 'setup_controllers'), patch.object(uwp, 'wine_for', return_value=Path('/wine')), \
                 patch.object(uwp, 'hosted', return_value=['host', 'game.exe']), \
                 patch('launcher_process.run_streamed', side_effect=quit_by_shortcut), patch('builtins.print'):
             self.assertEqual(uwp.play(self.folder / 'build', 'default'), 0)
@@ -386,6 +436,20 @@ class UWPTests(unittest.TestCase):
         self.assertIn('"' + art.name + '"', swift)
         self.assertIn('"' + uwp.MARKER + '"', swift)
 
+
+
+class UWPControllerTests(unittest.TestCase):
+    def test_play_sets_up_controllers_after_the_prefix_and_before_the_game_session(self):
+        import inspect
+        source = inspect.getsource(uwp.play)
+        self.assertLess(source.index('prepare_prefix('), source.index('setup_controllers('))
+        self.assertLess(source.index('setup_controllers('), source.index('hosted('))
+        calls = []
+        import launcher_controllers
+        with patch.object(launcher_controllers, 'environment', side_effect=lambda env, wine: calls.append('environment')), \
+                patch.object(launcher_controllers, 'apply', side_effect=lambda wine, prefix, env: calls.append('apply')):
+            uwp.setup_controllers(Path('/wine'), Path('/prefix'), {})
+        self.assertEqual(calls, ['environment', 'apply'])
 
 if __name__ == '__main__':
     unittest.main()

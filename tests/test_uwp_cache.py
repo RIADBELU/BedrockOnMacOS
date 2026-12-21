@@ -26,12 +26,14 @@ class UWPCacheTests(unittest.TestCase):
             (self.build / lane / 'twinapi.appcore.dll').write_bytes(b'MZ ' + lane.encode())
         self.record()
 
-    def record(self, arm64_source=None):
+    def record(self, arm64_source=None, rosetta_source=None):
         for lane, name in uwp_cache.LANES.items():
             files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (self.build / lane).glob('*.dll')}
             record = {'blockintoshPatches': uwp_cache.patches(self.root), 'files': files}
             if lane == 'aarch64-windows':
                 record['sourceCommit'] = arm64_source or self.pinned
+            else:
+                record['sourceCommit'] = rosetta_source or uwp_cache.ROSETTA_WINE_COMMIT
             (self.build / name).write_text(json.dumps(record))
 
     def test_build_matches_its_patches_and_files(self):
@@ -49,6 +51,12 @@ class UWPCacheTests(unittest.TestCase):
         shutil.rmtree(self.build / 'aarch64-windows')
         self.assertIn('aarch64-windows: the DLLs present do not match the record',
                       uwp_cache.build_problems(self.build, self.root))
+
+    def test_rosetta_set_must_come_from_the_pinned_runtime(self):
+        # it replaces ws2_32 and kernelbase: one from an earlier Wine could not send a datagram on Blockintosh Wine 8.0
+        self.record(rosetta_source='9a0e1aefcca0b088a814107d0a055e380e9a65ec')
+        self.assertTrue(any(p.startswith('x86_64-windows: built from Wine') for p in
+                            uwp_cache.build_problems(self.build, self.root)))
 
     def test_changed_dll_is_refused(self):
         (self.build / 'x86_64-windows/twinapi.appcore.dll').write_bytes(b'MZ other')

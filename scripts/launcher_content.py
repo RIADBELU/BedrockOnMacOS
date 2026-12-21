@@ -258,6 +258,53 @@ def installed_packs(prefix):
     return output
 
 
+PACK_KINDS = ('behavior_packs', 'resource_packs', 'skin_packs', 'world_templates',
+              'development_behavior_packs', 'development_resource_packs')
+# How long the poll made while a game runs may reuse its last scan when no world or pack folder changed
+PLAYING_SCAN_SECONDS = 60
+
+
+def content_signature(prefix):
+    """The dates of the world and pack folders and of what they hold: they change when a world or pack is added,
+    removed, renamed or replaced, but not each time the game saves a world."""
+    entries = []
+    for root in content_roots(prefix):
+        for kind in ('minecraftWorlds',) + PACK_KINDS:
+            folder = root / kind
+            try:
+                entries.append([str(folder), folder.stat().st_mtime_ns])
+                with os.scandir(folder) as children:
+                    entries += sorted([child.path, child.stat(follow_symlinks=False).st_mtime_ns] for child in children)
+            except OSError:
+                continue
+    return entries
+
+
+def while_playing(prefix, now=None):
+    """worlds() and installed_packs() for the launcher's poll while a game runs (content-status). A full scan reads
+    every world's LevelDB file dates and every pack's manifest and language file; the last one is reused for up to a
+    minute while the folders' dates are unchanged, so a world's play date may trail by that much."""
+    from launcher_profiles import DATA, atomic_json
+    now = time.time() if now is None else now
+    scope = hashlib.sha256(str(Path(prefix).resolve()).encode()).hexdigest()
+    path = DATA / 'content-status' / (scope + '.json')
+    signature = content_signature(prefix)
+    try:
+        cached = json.loads(path.read_text())
+        if (isinstance(cached, dict) and cached.get('signature') == signature and
+                isinstance(cached.get('time'), (int, float)) and 0 <= now - cached['time'] < PLAYING_SCAN_SECONDS and
+                isinstance(cached.get('worlds'), list) and isinstance(cached.get('packs'), list)):
+            return cached['worlds'], cached['packs']
+    except (OSError, ValueError):
+        pass
+    saves, packs = worlds(prefix), installed_packs(prefix)
+    try:
+        atomic_json(path, {'time': now, 'signature': signature, 'worlds': saves, 'packs': packs})
+    except OSError:
+        pass
+    return saves, packs
+
+
 def regular_tree(folder):
     for root, dirs, files in os.walk(folder, followlinks=False):
         for name in dirs + files:

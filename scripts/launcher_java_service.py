@@ -81,7 +81,8 @@ def instance_info(identifier):
 
 
 def credentials(record, account):
-    """The launch's sign-in; development builds may play offline with BOM_JAVA_OFFLINE_NAME (never packaged)."""
+    """The launch's identity: the instance's (or selected) account — a Microsoft sign-in minted now, or a local
+    profile with no sign-in at all. Development builds may play offline with BOM_JAVA_OFFLINE_NAME (never packaged)."""
     offline = os.environ.get('BOM_JAVA_OFFLINE_NAME')
     if offline and not PACKAGED:
         import uuid
@@ -182,6 +183,16 @@ def parser():
     commands.add_parser('java-offline').add_argument('--enabled', required=True, choices=('on', 'off'))
     for name in ('java-account-select', 'java-sign-out'):
         commands.add_parser(name).add_argument('--account', required=True)
+    # local profiles: a username and a skin, with no Microsoft sign-in (launcher_java_auth)
+    profile = commands.add_parser('java-profile-create')
+    profile.add_argument('--name', required=True)
+    profile.add_argument('--skin', default='')
+    edited = commands.add_parser('java-profile-edit')
+    edited.add_argument('--profile', required=True)
+    edited.add_argument('--name')
+    edited.add_argument('--skin')
+    edited.add_argument('--no-skin', action='store_true')
+    commands.add_parser('java-profile-delete').add_argument('--profile', required=True)
     return result
 
 
@@ -311,10 +322,13 @@ def main(argv):
             return emit({'type': 'installed', 'instance': record['id'], 'message': 'Minecraft ' + info['id'] + ' is ready.'})
         if command == 'java-play':
             record = instances.read(args.instance)
-            emit({'type': 'progress', 'message': 'Signing in to Minecraft: Java Edition…'})
+            launch_credentials = credentials(record, args.account)
+            # a local profile signs in nowhere: it says who it plays as, and that is all
+            if not launch_credentials.get('local'):
+                emit({'type': 'progress', 'message': 'Signing in to Minecraft: Java Edition…'})
             if args.server:
                 emit({'type': 'progress', 'message': 'Minecraft joins ' + launch.server_address(args.server) + ' once it starts.'})
-            code = launch.play(record['id'], credentials(record, args.account), emit=emit, server=args.server,
+            code = launch.play(record['id'], launch_credentials, emit=emit, server=args.server,
                                world=args.world)
             if code not in (0, 130, 143, -2, -15):
                 raise SystemExit(1)
@@ -323,6 +337,12 @@ def main(argv):
             if auth.sign_in(emit) is None:
                 raise SystemExit(130)
             return None
+        if command == 'java-profile-create':
+            return output(auth.create_local(args.name, args.skin or None))
+        if command == 'java-profile-edit':
+            return output(auth.edit_local(args.profile, name=args.name, skin=args.skin, clear_skin=args.no_skin))
+        if command == 'java-profile-delete':
+            return output(auth.sign_out(args.profile))
         if command == 'java-content-install':
             return output(content.install(args.instance, args.kind, args.project,
                                           emit=lambda event: print(event['message'], file=sys.stderr, flush=True)))

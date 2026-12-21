@@ -186,7 +186,9 @@ struct ClassicJavaPage: View {
                 }
             }.shadow(color: LauncherTheme.textShadow, radius: 2, y: 1)
             Button { navigate(.accounts) } label: {
-                JavaFace(uuid: java.accounts.current?.uuid)
+                // a local profile wears its own skin file; a signed-in account fetches its face by UUID
+                JavaFace(uuid: java.accounts.current?.local == true ? nil : java.accounts.current?.uuid,
+                         skinPath: java.accounts.current?.local == true ? java.accounts.current?.skin : nil)
                     .frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 9))
                     .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: 9))
                     .padding(5).background(LauncherTheme.frame, in: RoundedRectangle(cornerRadius: 13))
@@ -204,7 +206,8 @@ struct ClassicJavaPage: View {
             let minutes = max(0, Int(date.timeIntervalSince1970) - started) / 60
             return (minutes < 60 ? "\(minutes)MIN" : "\(minutes / 60)H \(minutes % 60)MIN") + " · " + (runningInstance?.name.uppercased() ?? "MINECRAFT")
         }
-        return java.accounts.current == nil ? "SIGN IN TO PLAY" : "JAVA EDITION"
+        guard let current = java.accounts.current else { return "SIGN IN TO PLAY" }
+        return current.local ? "LOCAL PROFILE" : "JAVA EDITION"
     }
 
     private var runningInstance: JavaInstance? {
@@ -364,7 +367,11 @@ struct ClassicJavaPage: View {
         return DashboardFrame {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    JavaPortrait(name: java.accounts.current?.name ?? "?", uuid: java.accounts.current?.uuid, size: 44)
+                    // a local profile wears its own skin file; a signed-in account fetches its face by UUID
+                    JavaPortrait(name: java.accounts.current?.name ?? "?",
+                                 uuid: java.accounts.current?.local == true ? nil : java.accounts.current?.uuid,
+                                 skinPath: java.accounts.current?.local == true ? java.accounts.current?.skin : nil,
+                                 size: 44)
                     GeometryReader { geometry in
                         HStack(alignment: .bottom, spacing: 5) {
                             ForEach(Array(lastSevenDays.enumerated()), id: \.offset) { _, date in
@@ -647,10 +654,14 @@ struct ClassicJavaPage: View {
 /// A Java account's skin face, square, for small chips; Minecraft's block until it loads or without an account.
 private struct JavaFace: View {
     let uuid: String?
+    /// a local profile's skin PNG on disk: its face, with no fetch (its offline UUID has no face to fetch)
+    var skinPath: String? = nil
     @State private var face: NSImage?
     var body: some View {
         Group {
-            if let face = face ?? JavaSkinFace.cached(uuid) {
+            if let skinPath, let local = LauncherImages.load(skinPath, skin: true) {
+                Image(nsImage: local).resizable().interpolation(.none)
+            } else if let face = face ?? JavaSkinFace.cached(uuid) {
                 Image(nsImage: face).resizable().interpolation(.none)
             } else {
                 LauncherAssetImage(.minecraftBlock).padding(3)

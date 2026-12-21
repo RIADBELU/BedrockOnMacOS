@@ -242,7 +242,8 @@ def command(record, info, java, credentials, renderer, server=None, options=None
         'auth_uuid': credentials['uuid'].replace('-', ''), 'uuid': credentials['uuid'].replace('-', ''),
         'auth_access_token': credentials['accessToken'], 'accessToken': credentials['accessToken'],
         'auth_session': credentials['accessToken'], 'auth_xuid': credentials.get('xuid') or '0',
-        'clientid': credentials.get('clientId') or '', 'user_type': 'msa', 'user_properties': '{}',
+        'clientid': credentials.get('clientId') or '', 'user_type': credentials.get('userType') or 'msa',
+        'user_properties': '{}',
         'version_type': info.get('type') or 'release',
     }
     features = {'has_custom_resolution': bool(width and height), 'is_demo_user': False,
@@ -331,7 +332,9 @@ def play(identifier, credentials, emit=None, wait=True, server=None, world=None)
     server = server_address(server) if server else None
     world = world_folder(world) if world and not server else None
     record = instances.read(identifier)
-    if credentials.get('offline'):
+    if credentials.get('local'):
+        emit({'type': 'progress', 'message': 'Playing as ' + credentials['name'] + ' (local profile).'})
+    elif credentials.get('offline'):
         emit({'type': 'progress', 'message': 'Microsoft can\'t be reached, so ' + credentials['name'] +
               ' plays offline: singleplayer and LAN work, online servers don\'t.'})
     info, java = prepare(record, emit)

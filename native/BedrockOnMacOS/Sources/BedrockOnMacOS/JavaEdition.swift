@@ -119,6 +119,11 @@ struct JavaAccount: Decodable, Identifiable, Equatable {
     var xuid: String? = nil
     var gamertag: String? = nil
     var bedrockAccount: String? = nil
+    /// "local" for a profile of the player's own (no sign-in); "microsoft" for one signed in here
+    var kind: String? = nil
+    /// a local profile's skin PNG on disk; a signed-in account's texture URL (not fetched yet)
+    var skin: String? = nil
+    var local: Bool { kind == "local" }
 }
 
 struct JavaAccounts: Decodable, Equatable {
@@ -537,8 +542,21 @@ final class JavaEditionModel: ObservableObject {
     func play(_ instance: JavaInstance, server: String? = nil, world: String? = nil) {
         guard !busy, !running else { return }
         guard !accounts.accounts.isEmpty || LauncherModel.javaOfflineDevelopment else {
-            error = "Sign in to Minecraft: Java Edition in Accounts first."
+            error = "Sign in to Minecraft: Java Edition in Accounts, or create a local profile, first."
             return
+        }
+        // A local profile launches with no account check, so say what playing a copy the player
+        // does not own means before the game starts; every launch asks again.
+        if accounts.current?.local == true {
+            let alert = NSAlert()
+            alert.messageText = "Play Minecraft: Java Edition with a local profile?"
+            alert.informativeText = ("A local profile signs in to no account and launches offline. If you pirated "
+                                     + "this Minecraft version — that is, you never bought Minecraft: Java Edition — "
+                                     + "playing it this way is copyright infringement, and legal actions could fall "
+                                     + "against you from Mojang, Microsoft or the law. Continue only with a copy you own.")
+            alert.addButton(withTitle: "Play")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         operation = "Starting"
         error = nil
@@ -653,6 +671,51 @@ final class JavaEditionModel: ObservableObject {
         catch { self.error = error.localizedDescription }
         await refresh()
     }
+
+    /// A local profile: an offline username with a skin of the player's own, created with no sign-in
+    func createLocalProfile(name: String, skin: String?) async -> Bool {
+        var arguments = ["java-profile-create", "--name", name]
+        if let skin, !skin.isEmpty { arguments += ["--skin", skin] }
+        do {
+            _ = try await request(arguments, as: JavaAccount.self)
+            error = nil
+            await refresh()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    /// A local profile's new username and/or skin; `clearSkin` drops the one it has when none replaces it
+    func editLocalProfile(_ account: JavaAccount, name: String, skin: String?, clearSkin: Bool) async -> Bool {
+        var arguments = ["java-profile-edit", "--profile", account.id, "--name", name]
+        if let skin, !skin.isEmpty { arguments += ["--skin", skin] }
+        else if clearSkin { arguments.append("--no-skin") }
+        do {
+            _ = try await request(arguments, as: JavaAccount.self)
+            error = nil
+            await refresh()
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Remove a local profile: its username and skin go, installations and worlds stay
+    func deleteLocalProfile(_ account: JavaAccount) async {
+        let alert = NSAlert()
+        alert.messageText = "Remove local profile “" + account.name + "”?"
+        alert.informativeText = "Its username and skin are removed. Installations, worlds and settings stay as they are."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do { _ = try await data(["java-profile-delete", "--profile", account.id]) }
+        catch { self.error = error.localizedDescription }
+        await refresh()
+    }
 }
 
 extension LauncherModel {
@@ -662,17 +725,26 @@ extension LauncherModel {
     }
 }
 
-/// A Java player's portrait: the face of their skin (with its hat layer), or their initial until it loads or when it
-/// can't be fetched.
+/// A Java player's portrait: a local profile's own skin from disk (with its hat layer), the face fetched by a
+/// signed-in account's profile UUID, or their initial until it loads or when it can't be fetched.
 struct JavaPortrait: View {
     let name: String
     var uuid: String? = nil
+    /// a local profile's skin PNG on disk: its face, with no fetch (its offline UUID has no face to fetch)
+    var skinPath: String? = nil
     var size: CGFloat = 34
     @State private var face: NSImage?
 
     var body: some View {
         Group {
-            if let face = face ?? JavaSkinFace.cached(uuid) {
+            if let skinPath, let local = LauncherImages.load(skinPath, skin: true) {
+                // the same ring PlayerPortrait draws, from the file's own pixels
+                Image(nsImage: local).resizable().interpolation(.none)
+                    .frame(width: size * 0.77, height: size * 0.77)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.1, style: .continuous))
+                    .padding(size * 0.115)
+                    .background(LauncherTheme.frame, in: RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            } else if let face = face ?? JavaSkinFace.cached(uuid) {
                 // the same ring PlayerPortrait draws, with the face's pixels kept sharp
                 Image(nsImage: face).resizable().interpolation(.none)
                     .frame(width: size * 0.77, height: size * 0.77)
@@ -897,12 +969,15 @@ struct JavaPlayPage: View {
             HStack(spacing: 10) {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(account.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text("Java Edition").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
+                    Text(account.local ? "Local profile" : "Java Edition")
+                        .font(.system(size: 10)).foregroundStyle(LauncherTheme.muted).lineLimit(1)
                 }
-                JavaPortrait(name: account.name, uuid: account.uuid)
+                // a local profile wears its own skin file; its offline UUID has no face to fetch
+                JavaPortrait(name: account.name, uuid: account.local ? nil : account.uuid,
+                             skinPath: account.local ? account.skin : nil)
             }.accessibilityElement(children: .combine)
         } else {
-            Button("Sign in to Java Edition") { navigate(.accounts) }
+            Button("Sign in or create a local profile") { navigate(.accounts) }
                 .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(LauncherTheme.mint)
         }
     }
@@ -1221,7 +1296,9 @@ struct JavaInstanceSheet: View {
                     }
                     Picker("Account", selection: $account) {
                         Text("Selected Java account").tag(String?.none)
-                        ForEach(java.accounts.accounts) { item in Text(item.name).tag(String?.some(item.id)) }
+                        ForEach(java.accounts.accounts) { item in
+                            Text(item.name + (item.local ? " (local)" : "")).tag(String?.some(item.id))
+                        }
                     }
                     TextField("Java arguments", text: $jvmArguments, prompt: Text("-XX:+UseG1GC …"))
                         .font(.system(size: 11, design: .monospaced))
@@ -1591,10 +1668,12 @@ struct JavaManualFiles: View {
 // MARK: - Accounts
 
 /// Java Edition's sign-ins, on the Accounts page: Mojang accepts only its own launcher's Microsoft client, so Java
-/// Edition signs in apart from Bedrock (with a code at microsoft.com/link), and shows which Bedrock account is the same.
+/// Edition signs in apart from Bedrock (with a code at microsoft.com/link), and shows which Bedrock account is the
+/// same. A local profile is the other way in: a username and a skin, with no sign-in at all.
 struct JavaAccountsPanel: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
+    @State private var creatingLocal = false
 
     var body: some View {
         LauncherPanel(title: "JAVA EDITION") {
@@ -1618,16 +1697,106 @@ struct JavaAccountsPanel: View {
                 }
                 Button(java.accounts.accounts.isEmpty ? "SIGN IN TO JAVA EDITION" : "ADD JAVA ACCOUNT") { java.signIn() }
                     .buttonStyle(MintButtonStyle())
+                Button("CREATE LOCAL PROFILE") { creatingLocal = true }
+                    .buttonStyle(LauncherButtonStyle())
                 LauncherToggle(title: "Play offline when Microsoft can’t be reached",
                                detail: "Without a connection, an account that has signed in here plays downloaded installations offline: singleplayer and LAN work, online servers don’t.",
                                isOn: Binding(get: { java.accounts.offline }, set: { on in Task { await java.setOffline(on) } }))
                 LauncherNote("Java Edition signs in with the Microsoft account that owns it, using a code at microsoft.com/link. Only a renewable sign-in is kept, in your Keychain.")
+                LauncherNote("A local profile plays with no sign-in at all: a username and a skin of your own, for installations from other launchers, singleplayer and LAN. Servers that check accounts turn it away.")
                 if let error = java.error { LauncherNote(error) }
             }
         }
+        .sheet(isPresented: $creatingLocal) { JavaLocalProfileSheet(account: nil) }
         .task {
             java.attach(model)
             await java.refresh()
         }
+    }
+}
+
+/// Creating or editing a local profile: its username, and a skin PNG of the player's own (kept under
+/// DATA/java/skins, shown on the account tiles — the game shows it where skins come from local files).
+struct JavaLocalProfileSheet: View {
+    @ObservedObject private var java = JavaEditionModel.shared
+    @Environment(\.dismiss) private var dismiss
+    let account: JavaAccount?
+
+    @State private var name = ""
+    @State private var chosenSkin: String?
+    @State private var storedSkin: String?
+    @State private var originalSkin: String?
+    @State private var message: String?
+    @State private var saving = false
+
+    private var skinPath: String? { chosenSkin ?? storedSkin }
+    private var validName: Bool { name.range(of: "^[A-Za-z0-9_]{1,16}$", options: .regularExpression) != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(account == nil ? "Local profile" : "Edit local profile").font(.system(size: 18, weight: .bold))
+            HStack(alignment: .top, spacing: 14) {
+                PlayerPortrait(name: name.isEmpty ? "?" : name, imagePath: skinPath, skin: skinPath != nil, size: 54)
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("Username", text: $name, prompt: Text("Steve"))
+                    LauncherNote("1–16 letters, numbers or underscores: the name the game plays as.")
+                }
+            }
+            HStack(spacing: 10) {
+                Button(skinPath == nil ? "CHOOSE SKIN…" : "CHANGE SKIN…") { chooseSkin() }
+                    .buttonStyle(LauncherButtonStyle())
+                if skinPath != nil {
+                    Button("Remove skin") { chosenSkin = nil; storedSkin = nil }.buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+            LauncherNote("A local profile plays with no Microsoft sign-in: installations from other launchers, "
+                         + "singleplayer and LAN. Servers that check accounts turn it away. The skin is kept with "
+                         + "the profile and shown here; in the game it appears where skins come from local files, "
+                         + "such as skin mods.")
+            if let message { LauncherNote(message) }
+            HStack {
+                Spacer(minLength: 0)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(account == nil ? "Create" : "Save") { Task { await save() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || !validName)
+            }
+        }
+        .padding(22).frame(width: 480)
+        .task {
+            if let account {
+                name = account.name
+                originalSkin = account.local ? account.skin : nil
+                storedSkin = originalSkin
+            }
+        }
+    }
+
+    private func chooseSkin() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png]
+        panel.message = "Choose a Minecraft skin: a PNG, 64×64 or the classic 64×32."
+        panel.prompt = "Choose Skin"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        chosenSkin = url.path
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let ok: Bool
+        if let account {
+            let removed = originalSkin != nil && skinPath == nil
+            ok = await java.editLocalProfile(account, name: trimmed, skin: chosenSkin, clearSkin: removed)
+        } else {
+            ok = await java.createLocalProfile(name: trimmed, skin: chosenSkin)
+        }
+        if ok { dismiss() } else { message = java.error }
     }
 }

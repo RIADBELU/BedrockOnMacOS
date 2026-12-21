@@ -2,7 +2,7 @@
 
 DATA/java/instances/<id>/instance.json holds the settings; DATA/java/instances/<id>/minecraft is the game directory
 (saves, mods, resourcepacks, shaderpacks, config, logs, screenshots). Instances are apart from Bedrock profiles;
-they share the launcher's accounts.
+they share the launcher's accounts — a Microsoft sign-in or a local profile (launcher_java_auth).
 """
 import json
 import shutil

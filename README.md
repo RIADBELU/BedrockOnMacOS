@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="512" height="512" alt="Blockintosh" src="https://github.com/user-attachments/assets/f57bb488-7759-4f47-9402-bed8adc66cbf" />
+<img width="128" height="128" alt="Blockintosh" src="https://github.com/user-attachments/assets/f57bb488-7759-4f47-9402-bed8adc66cbf" />
 
 # Blockintosh 
 

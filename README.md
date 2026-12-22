@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="825" height="173" alt="blockintosh_minecraft_on_macos (1)" src="https://github.com/user-attachments/assets/b10abcc0-1117-4974-94c6-2afa3d747fe0" />
+<img width="512" height="107" alt="blockintosh_minecraft_on_macos (1)" src="https://github.com/user-attachments/assets/b10abcc0-1117-4974-94c6-2afa3d747fe0" />
 
 ---
   

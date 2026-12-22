@@ -1,12 +1,8 @@
 <div align="center">
 
-<img width="512" height="512" alt="Blockintosh" src="https://github.com/user-attachments/assets/f57bb488-7759-4f47-9402-bed8adc66cbf" />
+<img width="825" height="173" alt="blockintosh_minecraft_on_macos (1)" src="https://github.com/user-attachments/assets/b10abcc0-1117-4974-94c6-2afa3d747fe0" />
 
-# Blockintosh 
-
-</div>
-
-<div align="center">
+---
   
 **A native macOS launcher for Minecraft Bedrock Edition on Apple silicon. Now
 with Minecraft Java, Minecraft Dungeons, Minecraft Dungeons II and Minecraft Legends!**

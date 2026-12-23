@@ -305,7 +305,11 @@
     "url": "https://github.com/koels-net/mcsoda.git",
     "commit": "2e65fdd4d801f6df18b96966db5cd93d4f6782b7",
     "wine_base_commit": "7fc704ef49c50e9702c9983a5250d5738697bb04",
-    "minimumMacOS": "15.4"
+    "minimumMacOS": "15.4",
+    "local_intel_patch": {
+      "path": "patches/mcsoda/0015-server-use-legacy-pipe-on-macos.patch",
+      "sha256": "f50127044553f883e1ed417c13218eba9eabd3a5fa2e7cfad64f11b7c899704f"
+    }
   },
   "metalsharp_blockintosh": {
     "blockintoshWine": "9.0",

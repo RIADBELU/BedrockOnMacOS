@@ -102,8 +102,8 @@ struct JavaServerIconView: View {
 
 /// The classic look's Play page for Java Edition: the classic dashboard's layout (ClassicDashboard), as Blockintosh's
 /// Sense-style design draws it. A status chip at the top; the hero (name, Play, last played, total playtime and the
-/// installation); News (Java Edition's and Blockintosh's) beside the installations; then weekly activity, the servers and
-/// worlds played most recently (Jump in) and the Blockintosh Discord. The window's background is Java Edition's key art unless the desktop wallpaper
+/// installation); News (Bedrock's news card, with Discord in place of the game's changelog) beside the installations; then weekly activity and
+/// the servers joined most recently. The window's background is Java Edition's key art unless the desktop wallpaper
 /// is shown.
 struct ClassicJavaPage: View {
     @EnvironmentObject private var model: LauncherModel
@@ -113,6 +113,8 @@ struct ClassicJavaPage: View {
     @State private var selectedNews: NewsArticle?
     @State private var showingServers = false
     @State private var connecting: JavaInstance?
+
+    static let discord = URL(string: "https://discord.gg/5ebGWsEd57")!
 
     var body: some View {
         ZStack {
@@ -152,7 +154,7 @@ struct ClassicJavaPage: View {
                     if let error = java.error { errorNote(error).padding(.top, 16) }
                     HStack(alignment: .top, spacing: gap) {
                         DashboardSection(title: "NEWS") {
-                            DashboardNews(open: { selectedNews = $0 }, java: true).frame(height: 248)
+                            DashboardNews(open: { selectedNews = $0 }, discord: Self.discord, java: true).frame(height: 248)
                         }
                             .frame(width: (available - gap) * 0.62)
                         DashboardSection(title: "INSTALLATIONS") { installations.frame(height: 248) }
@@ -163,14 +165,6 @@ struct ClassicJavaPage: View {
                             .frame(width: (available - gap) * 0.38)
                         DashboardSection(title: "JUMP IN") { recentServers.frame(height: 164) }
                             .frame(maxWidth: .infinity)
-                        DashboardSection(title: "COMMUNITY") {
-                            // no inner padding: the artwork and Join Now reach the frame's edges, clipped to its corners
-                            DashboardFrame(padding: 0) { DashboardDiscordCard() }
-                                .clipShape(RoundedRectangle(cornerRadius: LauncherLook.radius(25, LauncherGlass.radius(4, glass: 22)),
-                                                            style: .continuous))
-                                .frame(height: 164)
-                        }
-                            .frame(width: 230)
                     }.padding(.top, 20).launcherEntrance(delay: 0.12)
                 }.padding(.horizontal, 40).padding(.bottom, 24)
             }.scrollIndicators(.hidden)

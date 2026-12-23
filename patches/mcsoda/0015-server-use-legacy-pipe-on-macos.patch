@@ -1,0 +1,25 @@
+From: Blockintosh maintainers
+Subject: [PATCH] server: avoid pipe2 for Intel macOS Wine
+
+The Intel app's tested ntdll workaround skips the pipe2 path and uses the
+existing pipe plus fcntl fallback. This avoids the weak _pipe2 call target
+that crashed during Wine server initialization on the affected system.
+
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+index 18b4c2e..33809c1 100644
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1292,13 +1292,6 @@ int server_pipe( int fd[2] )
+ {
+     int ret;
+ #ifdef HAVE_PIPE2
+-    static BOOL have_pipe2 = TRUE;
+-
+-    if (have_pipe2)
+-    {
+-        if (!(ret = pipe2( fd, O_CLOEXEC ))) return ret;
+-        if (errno == ENOSYS || errno == EINVAL) have_pipe2 = FALSE;  /* don't try again */
+-    }
+ #endif
+     if (!(ret = pipe( fd )))
+     {

@@ -9,7 +9,6 @@ added; turning an add-on off removes its files.
 import json
 import re
 import urllib.parse
-import zipfile
 from pathlib import Path
 
 import launcher_java_http as http
@@ -21,39 +20,6 @@ ORDER = ('sodium', 'iris')
 LOADERS = ('fabric', 'quilt', 'neoforge')
 MANIFEST = '.blockintosh-addons.json'
 VERSION_ID = re.compile(r'^[A-Za-z0-9]{8}$')
-
-
-def detected(game_directory):
-    """Read enabled mod metadata, not filenames or the managed add-on manifest."""
-    found = set()
-    try:
-        jars = list((Path(game_directory) / 'mods').glob('*.jar'))
-    except OSError:
-        return []
-    for jar in jars:
-        try:
-            with zipfile.ZipFile(jar) as archive:
-                for name in ('fabric.mod.json', 'quilt.mod.json', 'META-INF/neoforge.mods.toml', 'META-INF/mods.toml'):
-                    try:
-                        info = archive.getinfo(name)
-                    except KeyError:
-                        continue
-                    if info.file_size > 256 * 1024:
-                        continue
-                    raw = archive.read(info)
-                    if name.endswith('.json'):
-                        data = json.loads(raw, strict=False)
-                        if name == 'quilt.mod.json':
-                            data = data.get('quilt_loader', {})
-                        ids = [data.get('id')]
-                    else:
-                        # Only declarations in [[mods]], not dependency modId entries.
-                        ids = [match.group(1) for section in re.split(r'(?m)^\s*\[\[mods\]\]\s*$', raw.decode('utf-8'))[1:]
-                               if (match := re.search(r'(?m)^\s*modId\s*=\s*["\']([^"\']+)["\']', section.split('[[dependencies', 1)[0]))]
-                    found.update(x for x in ids if isinstance(x, str) and x in ADDONS)
-        except (OSError, ValueError, AttributeError, TypeError, RuntimeError, zipfile.BadZipFile):
-            continue
-    return [addon for addon in ORDER if addon in found]
 
 
 def checked(addons, loader):

@@ -5,7 +5,7 @@ import Foundation
 enum FailureAction: String, Equatable {
     case storeSignIn = "store-sign-in", xboxSignIn = "xbox-sign-in", installRosetta = "install-rosetta"
     case repairWindows = "repair-windows", reinstallBuild = "reinstall-build", runtimeSettings = "runtime-settings"
-    case manageDevices = "manage-devices", getMinecraft = "get-minecraft"
+    case manageDevices = "manage-devices"
 
     var title: String {
         switch self {
@@ -15,7 +15,6 @@ enum FailureAction: String, Equatable {
         case .reinstallBuild: "Reinstall Build"
         case .runtimeSettings: "Open Settings"
         case .manageDevices: "Manage Devices"
-        case .getMinecraft: "Get Minecraft"
         }
     }
 }
@@ -48,11 +47,7 @@ struct OperationFailure: Decodable, Equatable {
 struct FailureAdvice: Equatable {
     let message: String
     let action: FailureAction?
-    /// Another way out, beside the first: an account without Minecraft can be the wrong one, or need to buy it
-    var alternative: FailureAction?
 
-    /// Minecraft for Windows is sold only with Java Edition; the site picks the player's language
-    static let storePage = URL(string: "https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc")!
     static let devicesPage = URL(string: "https://account.microsoft.com/devices/content")!
 
     /// Microsoft's device limit for Store games: the engine's own words ("not entitled to this content: Device group
@@ -90,7 +85,6 @@ struct FailureAdvice: Equatable {
         let entry = Self.table[failure.kind]
         message = entry?.message ?? failure.message
         action = entry.map { $0.action } ?? failure.action.flatMap(FailureAction.init(rawValue:))
-        alternative = failure.kind == "not-entitled" ? .getMinecraft : nil
     }
 
     static func recognise(_ text: String) -> FailureAdvice? {

@@ -177,7 +177,7 @@ from another launcher too (`scripts/launcher_java_activity.py`).
 
 ## Direct Connect
 
-Jump in sits beside the news, under Play (in the classic look, it is the section of tiles under the news, beside the Blockintosh Discord): the servers and singleplayer worlds played most recently in any
+The server button beside Play opens Jump in (in the classic look, Jump in is the section of tiles under the news): the servers and singleplayer worlds played most recently in any
 installation, each with Play to start it and go straight in (worlds open directly on 1.20 and later).
 
 Join any server by its address, as Modrinth's and Prism's launchers do: Direct Connect… in Jump in (or Direct

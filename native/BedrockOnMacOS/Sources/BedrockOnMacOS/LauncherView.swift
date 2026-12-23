@@ -119,9 +119,6 @@ struct LauncherView: View {
                 if let action = advice.action {
                     Button(action.title) { model.error = nil; perform(action) }
                 }
-                if let action = advice.alternative {
-                    Button(action.title) { model.error = nil; perform(action) }
-                }
                 Button("Show Details") { model.error = nil; navigate(.activity) }
             }
             Button("OK", role: .cancel) { model.error = nil }
@@ -242,7 +239,6 @@ struct LauncherView: View {
             if game == .java { game = .bedrock }   // Java Edition has no Wine runtime
             navigate(.gameSettings)
         case .manageDevices: NSWorkspace.shared.open(FailureAdvice.devicesPage)
-        case .getMinecraft: NSWorkspace.shared.open(FailureAdvice.storePage)
         }
     }
 

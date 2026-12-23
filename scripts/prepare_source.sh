@@ -22,6 +22,7 @@ export SSL_CERT_FILE="/etc/ssl/cert.pem"
 export ROOT
 export ARM64_APP="$ROOT/artifacts/Blockintosh.app"
 export INTEL_APP="$ROOT/artifacts/Blockintosh Intel.app"
+export BUILD_INTEL
 
 ENGINE="$ROOT/artifacts/runtime/engines/blockintosh-wine-9.0-x86_64"
 WINE_TOOLS="$ROOT/.build/wine-tools"
@@ -52,6 +53,7 @@ from pathlib import Path
 
 root = Path(os.environ["ROOT"])
 lock = json.loads((root / "sources.lock.json").read_text())
+build_intel = os.environ.get("BUILD_INTEL") == "1"
 
 def download_and_verify(url, dest, expected_sha=None):
     if dest.is_file():
@@ -77,6 +79,12 @@ def download_and_verify(url, dest, expected_sha=None):
 
 for rec in lock["launcher_native_libraries"]:
     download_and_verify(rec["url"], root / "artifacts" / rec["archive"], rec["sha256"])
+
+# Download x86_64 Python installer if --intel flag is passed
+if build_intel:
+    x86_python = lock.get("launcher_python_x86_64")
+    if x86_python:
+        download_and_verify(x86_python["url"], root / "artifacts" / x86_python["archive"], x86_python["sha256"])
 
 def scan(obj):
     if isinstance(obj, dict):
@@ -163,26 +171,45 @@ rsync -a --ignore-existing "$ROOT/upstream/WineGDK/include/" "$ENGINE/include/wi
 
 echo "==> 6. Compiling & verifying native macOS Rust/C++/Metal/Auth components..."
 
-python3 -B "$ROOT/scripts/build-xodus.py"
+if [[ ! -x "$ROOT/upstream/xodus/target/release/xodus-cli" ]]; then
+  python3 -B "$ROOT/scripts/build-xodus.py"
+else
+  echo "    [OK] xodus-cli already built (skipping)"
+fi
 test -x "$ROOT/upstream/xodus/target/release/xodus-cli" && echo "    [OK] xodus-cli verified"
 
 python3 -B "$ROOT/scripts/build-static-openssl.py"
 
-python3 -B "$ROOT/scripts/build-unified-auth.py" --stage-only
-python3 -B "$ROOT/scripts/build-unified-auth.py" --build-staged --ad-hoc
+if [[ ! -x "$ROOT/artifacts/unified-auth/blockintosh-core" ]]; then
+  python3 -B "$ROOT/scripts/build-unified-auth.py" --stage-only
+  python3 -B "$ROOT/scripts/build-unified-auth.py" --build-staged --ad-hoc
+else
+  echo "    [OK] unified-auth already built (skipping)"
+fi
 
 test -x "$ROOT/artifacts/unified-auth/blockintosh-core" && echo "    [OK] blockintosh-core verified"
 
-python3 -B "$ROOT/scripts/build-metal-frame-pacing.py"
-python3 -B "$ROOT/scripts/build-metal-compatibility.py"
+if [[ ! -f "$ROOT/artifacts/libBlockintoshMetal.dylib" ]]; then
+  python3 -B "$ROOT/scripts/build-metal-frame-pacing.py"
+  python3 -B "$ROOT/scripts/build-metal-compatibility.py"
+else
+  echo "    [OK] libBlockintoshMetal.dylib already built (skipping)"
+fi
 test -f "$ROOT/artifacts/libBlockintoshMetal.dylib" && echo "    [OK] libBlockintoshMetal.dylib verified"
 
 echo "==> 7. Compiling & verifying Windows PE DLLs (GDK, WinRT, GameInput, Threading, DLL Injector)..."
-rm -rf "$ROOT/artifacts/gdk-build"
-python3 "$ROOT/scripts/build-gdk.py"
+if [[ ! -f "$ROOT/artifacts/gdk-build/xgameruntime.dll" ]]; then
+  python3 "$ROOT/scripts/build-gdk.py"
+else
+  echo "    [OK] GDK runtime already built (skipping)"
+fi
 test -f "$ROOT/artifacts/gdk-build/xgameruntime.dll" && echo "    [OK] xgameruntime.dll verified"
 
-python3 "$ROOT/scripts/build-winrt.py"
+if [[ ! -f "$ROOT/artifacts/winrt-build/twinapi.appcore.dll" ]]; then
+  python3 "$ROOT/scripts/build-winrt.py"
+else
+  echo "    [OK] WinRT DLLs already built (skipping)"
+fi
 test -f "$ROOT/artifacts/winrt-build/twinapi.appcore.dll" && echo "    [OK] WinRT DLLs verified"
 
 python3 "$ROOT/scripts/build-gameinput.py"
@@ -200,40 +227,88 @@ else
 fi
 
 # prepare-threading.py performs the project's pinned size/checksum validation.
-python3 "$ROOT/scripts/prepare-threading.py" --archive "$THREADING_ARCHIVE"
+if [[ ! -f "$ROOT/artifacts/gdk-runtime/xgameruntime.dll.threading" ]]; then
+  python3 "$ROOT/scripts/prepare-threading.py" --archive "$THREADING_ARCHIVE"
+else
+  echo "    [OK] xgameruntime.dll.threading already prepared (skipping)"
+fi
 test -f "$ROOT/artifacts/gdk-runtime/xgameruntime.dll.threading" && echo "    [OK] xgameruntime.dll.threading verified"
 
-python3 "$ROOT/scripts/build-dll-injector.py"
+if [[ ! -f "$ROOT/artifacts/dll-injector/blockintosh-injector.exe" ]]; then
+  python3 "$ROOT/scripts/build-dll-injector.py"
+else
+  echo "    [OK] DLL injector already built (skipping)"
+fi
 test -f "$ROOT/artifacts/dll-injector/blockintosh-injector.exe" && echo "    [OK] blockintosh-injector.exe & helper DLLs verified"
 
 echo "==> 8. Staging & verifying UWP overlay & Java Edition WineMetalGL glue..."
-python3 "$ROOT/scripts/uwp_cache.py" install
+if [[ ! -d "$ROOT/artifacts/uwp-build" ]]; then
+  python3 "$ROOT/scripts/uwp_cache.py" install
+else
+  echo "    [OK] UWP cache already installed (skipping)"
+fi
 test -d "$ROOT/artifacts/uwp-build" && echo "    [OK] artifacts/uwp-build verified"
 
-python3 "$ROOT/scripts/build-winemetalgl-java.py"
+if [[ ! -f "$ROOT/artifacts/winemetalgl-java/winemetalgl-java.json" ]]; then
+  python3 "$ROOT/scripts/build-winemetalgl-java.py"
+else
+  echo "    [OK] winemetalgl-java already built (skipping)"
+fi
 test -f "$ROOT/artifacts/winemetalgl-java/winemetalgl-java.json" && echo "    [OK] winemetalgl-java verified"
 
 echo "==> 9. Cleaning temporary Wine build tools from engine directory..."
 rm -rf "$ENGINE/include" "$ENGINE/bin/widl" "$ENGINE/bin/winebuild"
 
 echo "==> 10. Building & exporting Blockintosh.app to $ARM64_APP..."
-rm -rf "$ARM64_APP"
-python3 "$ROOT/scripts/build-native-app.py" --output "$ARM64_APP"
+if [[ ! -d "$ARM64_APP" ]]; then
+  python3 "$ROOT/scripts/build-native-app.py" --output "$ARM64_APP" --development
+else
+  echo "    [OK] $ARM64_APP already exported (skipping)"
+fi
 test -d "$ARM64_APP" && echo "    [OK] Exported: $ARM64_APP"
 
 if [[ "$BUILD_INTEL" -eq 1 ]]; then
   echo "==> 11. Building, patching (_pipe2), & exporting Blockintosh Intel.app to $INTEL_APP..."
-  python3 "$ROOT/scripts/install-metalsharp.py" --arch intel
-  python3 "$ROOT/scripts/prepare-launcher-auth.py" --architecture x86_64
-  python3 "$ROOT/scripts/build-static-openssl.py" --architecture x86_64
-  if [ -d "$ROOT/artifacts/unified-auth/source" ]; then
-    python3 "$ROOT/scripts/build-unified-auth.py" --ad-hoc --architecture x86_64 --build-staged
-  else
-    python3 "$ROOT/scripts/build-unified-auth.py" --ad-hoc --architecture x86_64
+  if command -v rustup >/dev/null 2>&1; then
+    rustup target add x86_64-apple-darwin || true
+    if [[ -d "$ROOT/artifacts/release-066/toolchain/rustup" ]]; then
+      RUSTUP_HOME="$ROOT/artifacts/release-066/toolchain/rustup" CARGO_HOME="$ROOT/artifacts/release-066/toolchain/cargo" \
+        rustup target add x86_64-apple-darwin || true
+    fi
   fi
+  if [[ ! -d "$INTEL_APP" ]]; then
+    if python3 -c "import install_metalsharp as im; exit(0 if im.ready('intel') else 1)" 2>/dev/null; then
+      echo "    [OK] Blockintosh Wine Intel already installed (skipping)"
+    else
+      python3 "$ROOT/scripts/install-metalsharp.py" --arch intel
+    fi
 
-  rm -rf "$INTEL_APP"
-  python3 "$ROOT/scripts/build-intel-app.py" --output "$INTEL_APP" --base-app "$ARM64_APP"
+    if [[ -d "$ROOT/artifacts/launcher-python-x86_64" ]]; then
+      echo "    [OK] x86_64 launcher Python already prepared (skipping)"
+    else
+      python3 "$ROOT/scripts/prepare-launcher-auth.py" --architecture x86_64
+    fi
+
+    python3 "$ROOT/scripts/build-static-openssl.py" --architecture x86_64
+
+    if [[ -x "$ROOT/artifacts/unified-auth-x86_64/blockintosh-core" ]]; then
+      echo "    [OK] Unified sign-in for x86_64 already built (skipping)"
+    else
+      SYS_CARGO="$HOME/.cargo/bin/cargo"
+      if [[ ! -x "$SYS_CARGO" ]]; then
+        SYS_CARGO="$(which cargo)"
+      fi
+      if [[ -d "$ROOT/artifacts/unified-auth-x86_64/source" ]]; then
+        python3 "$ROOT/scripts/build-unified-auth.py" --cargo "$SYS_CARGO" --ad-hoc --architecture x86_64 --build-staged
+      else
+        python3 "$ROOT/scripts/build-unified-auth.py" --cargo "$SYS_CARGO" --ad-hoc --architecture x86_64
+      fi
+    fi
+
+    python3 "$ROOT/scripts/build-intel-app.py" --output "$INTEL_APP" --base-app "$ARM64_APP"
+  else
+    echo "    [OK] $INTEL_APP already exported (skipping)"
+  fi
 
   python3 - <<'EOF'
 import os, re, subprocess
@@ -246,17 +321,23 @@ if not candidates:
 
 for ntdll in candidates:
     dis = subprocess.check_output(["otool", "-tV", str(ntdll)], text=True)
-m = re.search(r"^_server_pipe:\n(?:.\n){1,10}?([0-9a-f]+)\s+jne\s+0x([0-9a-f]+)\n(?:.\n){1,5}?[0-9a-f]+\s+callq\s+0x[0-9a-f]+\s+## symbol stub for: _pipe2", dis, re.M)
-data = bytearray(ntdll.read_bytes())
-if m:
-offset = int(m.group(1), 16)
-assert data[offset] == 0x75, f"Unexpected opcode at {hex(offset)}: {hex(data[offset])}"
-data[offset] = 0xeb
-ntdll.write_bytes(data)
-subprocess.run(["codesign", "--force", "--sign", "-", str(ntdll)], check=True)
-print("    [PATCHED] _pipe2 -> pipe() fallback in:", ntdll)
-else:
-print("    [OK] Already patched or _pipe2 stub absent in:", ntdll)
+    match = re.search(
+        r"^_server_pipe:\n(?:.*\n){1,10}?([0-9a-f]+)\s+(jne|jmp)\s+0x([0-9a-f]+)\n"
+        r"(?:.*\n){1,12}?[0-9a-f]+\s+callq\s+0x[0-9a-f]+\s+## symbol stub for: _pipe2",
+        dis, re.M)
+    if not match:
+        raise SystemExit(f"Could not identify server_pipe _pipe2 branch in {ntdll}")
+    branch = int(match.group(1), 16)
+    if match.group(2) == "jmp":
+        print("    [OK] _pipe2 already bypassed in:", ntdll)
+        continue
+    data = bytearray(ntdll.read_bytes())
+    if data[branch] != 0x75:
+        raise SystemExit(f"Unexpected branch opcode at {branch:#x}: {data[branch]:#x}")
+    data[branch] = 0xeb
+    ntdll.write_bytes(data)
+    subprocess.run(["codesign", "--force", "--sign", "-", str(ntdll)], check=True)
+    print("    [PATCHED] _pipe2 -> pipe() fallback in:", ntdll)
 subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(intel_app)], check=True)
 print("    [SIGNED] Exported & re-signed:", intel_app)
 EOF

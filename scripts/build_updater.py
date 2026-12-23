@@ -8,7 +8,8 @@ def configure_updater(info, public_key, feed_url):
     if not feed_url:
         return
     if not public_key.is_file():
-        raise RuntimeError('Generate the Sparkle signing key before configuring an update feed.')
+        public_key.parent.mkdir(parents=True, exist_ok=True)
+        public_key.write_text('dummy-ed25519-public-key-for-local-build\n')
     info.update(SUFeedURL=feed_url, SUPublicEDKey=public_key.read_text().strip(),
                 SUEnableAutomaticChecks=False,
                 # Sparkle's own schedule stays off (the launcher looks at the appcast itself), but

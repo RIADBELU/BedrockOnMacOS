@@ -24,8 +24,6 @@ struct JavaInstance: Decodable, Identifiable, Equatable {
     var account: String? = nil
     var playtime: Int? = nil
     var addons: [String]? = nil
-    var detectedAddons: [String]? = nil
-    var effectiveAddons: [String] { Array(Set((addons ?? []) + (detectedAddons ?? []))).sorted() }
     /// Sodium and Iris versions the player chose ({"iris": Modrinth version ID}); the others follow the newest
     var addonVersions: [String: String]? = nil
     let gameDirectory: String
@@ -39,7 +37,7 @@ struct JavaInstance: Decodable, Identifiable, Equatable {
     }
     /// "Sodium", "Sodium + Iris"
     var addonsTitle: String? {
-        let names = ["sodium", "iris"].filter { effectiveAddons.contains($0) }.compactMap { ["sodium": "Sodium", "iris": "Iris"][$0] }
+        let names = (addons ?? []).compactMap { ["sodium": "Sodium", "iris": "Iris"][$0] }
         return names.isEmpty ? nil : names.joined(separator: " + ")
     }
     var subtitle: String {
@@ -812,6 +810,7 @@ struct JavaPlayPage: View {
     let navigate: (LauncherPage) -> Void
     @State private var selectedNews: NewsArticle?
     @State private var directConnect = false
+    @State private var jumpIn = false
 
     var body: some View {
         ZStack {
@@ -830,7 +829,7 @@ struct JavaPlayPage: View {
         .sheet(isPresented: $directConnect) { JavaDirectConnectSheet().environmentObject(model) }
     }
 
-    // As Bedrock's Play tab: the game's artwork, the Play bar beneath it, then news with Jump in beside it.
+    // As Bedrock's Play tab: the game's artwork, the Play bar beneath it, then news.
     private var playPage: some View {
         VStack(spacing: 0) {
             // the game's key art, as the Dungeons and Legends pages show theirs
@@ -864,12 +863,7 @@ struct JavaPlayPage: View {
                 }
             }
             playBar
-            HStack(spacing: 16) {
-                DashboardNews(open: { selectedNews = $0 }, java: true).frame(maxWidth: .infinity)
-                // the servers and worlds played lately, and Direct Connect
-                JavaJumpIn(directConnect: { directConnect = true })
-                    .environmentObject(model).frame(maxWidth: .infinity)
-            }
+            DashboardNews(open: { selectedNews = $0 }, discord: ClassicJavaPage.discord, java: true)
                 .frame(height: 262).padding(16)
                 .background(LauncherTheme.content)
         }
@@ -954,6 +948,14 @@ struct JavaPlayPage: View {
         HStack(spacing: 16) {
             instancePicker.frame(maxWidth: .infinity, alignment: .leading)
             playButton
+            // Jump in: the servers and worlds played lately, and Direct Connect
+            Button { jumpIn.toggle() } label: { Image(systemName: "server.rack").frame(width: 20, height: 20) }
+                .buttonStyle(LauncherButtonStyle()).disabled(java.instances.isEmpty)
+                .help("Jump in: recent servers and worlds, or Direct Connect").accessibilityLabel("Jump in")
+                .popover(isPresented: $jumpIn, arrowEdge: .bottom) {
+                    JavaJumpIn(done: { jumpIn = false },
+                               directConnect: { jumpIn = false; directConnect = true }).environmentObject(model)
+                }
             accountChip.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 20).frame(height: 80)
@@ -1135,10 +1137,10 @@ struct JavaInstanceSheet: View {
                 Text(instance == nil ? "New installation" : "Edit installation").font(.system(size: 18, weight: .bold))
                 Spacer()
                 if instance == nil {
-                    HStack(spacing: 6) {
-                        LauncherChoice(title: "Custom installation", selected: mode == "blank") { mode = "blank" }
-                        LauncherChoice(title: "Modpack", selected: mode == "modpack") { mode = "modpack" }
-                    }.frame(width: 260)
+                    Picker("Kind", selection: $mode) {
+                        Text("Blank").tag("blank")
+                        Text("Modpack").tag("modpack")
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
             }
             if instance == nil && mode == "modpack" {
@@ -1147,7 +1149,7 @@ struct JavaInstanceSheet: View {
                 blankForm
             }
         }
-        .padding(24).frame(width: 680).background(LauncherTheme.canvas)
+        .padding(22).frame(width: 580)
         .task {
             if let instance {
                 name = instance.name; game = instance.game; loader = instance.loader
@@ -1195,56 +1197,37 @@ struct JavaInstanceSheet: View {
 
     private var blankForm: some View {
         VStack(alignment: .leading, spacing: 16) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                LauncherPanel(title: "INSTALLATION") {
-                    Text("Name").font(.system(size: 12, weight: .semibold))
-                    LauncherField(placeholder: "Installation name", text: $name)
-                    LauncherMenu(title: "Minecraft version", value: game.isEmpty ? "Loading versions…" : game) {
-                        ForEach(java.versions) { version in
-                            LauncherMenuOption(version.id + (version.type == "release" ? "" : " (" + version.type.replacingOccurrences(of: "_", with: " ") + ")"), selected: game == version.id) { game = version.id }
-                        }
-                    }
-                    HStack(spacing: 24) {
-                        LauncherToggle(title: "Snapshots", isOn: $snapshots)
-                        LauncherToggle(title: "Old betas and alphas", isOn: $old)
-                    }
-                    LauncherDivider()
-                    Text("Mod loader").font(.system(size: 12, weight: .semibold))
-                    HStack(spacing: 6) {
-                        ForEach(JavaLoaders.all, id: \.self) { item in
-                            LauncherChoice(title: item == "vanilla" ? "Vanilla" : JavaLoaders.name(item), selected: loader == item) { loader = item }
-                        }
-                    }
-                if loader != "vanilla" {
-                    if loadingLoaders {
-                        LauncherNote("Finding " + JavaLoaders.name(loader) + " builds for Minecraft " + game + "…")
-                    } else if loaderVersions.isEmpty {
-                        LauncherNote(JavaLoaders.name(loader) + " has no build for Minecraft " + game + " yet.")
-                    } else {
-                        LauncherMenu(title: JavaLoaders.name(loader) + " version", value: loaderVersion ?? "Select version") {
-                            ForEach(loaderVersions) { item in
-                                LauncherMenuOption(loaderLabel(item), selected: loaderVersion == item.id) { loaderVersion = item.id }
-                            }
-                        }
+            Form {
+                TextField("Name", text: $name)
+                Picker("Version", selection: $game) {
+                    ForEach(java.versions) { version in
+                        Text(version.id + (version.type == "release" ? "" : " (" + version.type.replacingOccurrences(of: "_", with: " ") + ")"))
+                            .tag(version.id)
                     }
                 }
-                }
-                LauncherPanel(title: "PERFORMANCE & SHADERS") {
-                LauncherToggle(title: "Sodium", detail: "Manage Sodium through Blockintosh for improved frame rates.", isOn: Binding(get: { sodium }, set: { on in
+                HStack {
+                    Toggle("Snapshots", isOn: $snapshots)
+                    Toggle("Old betas and alphas", isOn: $old)
+                }.font(.system(size: 11))
+                Picker("Mod loader", selection: $loader) {
+                    ForEach(JavaLoaders.all, id: \.self) { item in Text(JavaLoaders.name(item)).tag(item) }
+                }.pickerStyle(.segmented)
+                Toggle(isOn: Binding(get: { sodium }, set: { on in
                     sodium = on
                     if !on { iris = false }
                     if on && loader == "vanilla" { loader = "fabric" }
-                })).disabled(!JavaLoaders.runsSodium(loader) || (instance?.detectedAddons ?? []).contains("sodium") && !(instance?.addons ?? []).contains("sodium"))
-                LauncherDivider()
-                LauncherToggle(title: "Iris Shaders", detail: "Adds shader pack support and requires Sodium.", isOn: Binding(get: { iris }, set: { on in
+                })) {
+                    Text("Sodium")
+                    Text("A faster renderer, for higher frame rates.")
+                }.disabled(!JavaLoaders.runsSodium(loader))
+                Toggle(isOn: Binding(get: { iris }, set: { on in
                     iris = on
                     if on { sodium = true }
                     if on && loader == "vanilla" { loader = "fabric" }
-                })).disabled(!JavaLoaders.runsSodium(loader) || (instance?.detectedAddons ?? []).contains("iris") && !(instance?.addons ?? []).contains("iris") || (instance?.detectedAddons ?? []).contains("sodium") && !(instance?.addons ?? []).contains("sodium"))
-                if let detected = instance?.detectedAddons, !detected.isEmpty {
-                    LauncherNote("Already detected in this installation: " + detected.map { $0.capitalized }.joined(separator: ", ") + ". These files are separate from launcher-managed add-ons.")
-                }
+                })) {
+                    Text("Iris Shaders")
+                    Text("Shader packs, from the Shader Packs tab. Needs Sodium.")
+                }.disabled(!JavaLoaders.runsSodium(loader))
                 if !JavaLoaders.runsSodium(loader) {
                     LauncherNote("Sodium and Iris are made for NeoForge, Fabric and Quilt, not Forge.")
                 }
@@ -1256,10 +1239,18 @@ struct JavaInstanceSheet: View {
                     LauncherNote(addonNote)
                 }
                 if let warning = sodiumWarning { LauncherNote(warning) }
-
+                if loader != "vanilla" {
+                    if loadingLoaders {
+                        LauncherNote("Finding " + JavaLoaders.name(loader) + " builds for Minecraft " + game + "…")
+                    } else if loaderVersions.isEmpty {
+                        LauncherNote(JavaLoaders.name(loader) + " has no build for Minecraft " + game + " yet.")
+                    } else {
+                        Picker(JavaLoaders.name(loader) + " version", selection: Binding(get: { loaderVersion ?? "" }, set: { loaderVersion = $0 })) {
+                            ForEach(loaderVersions) { item in Text(loaderLabel(item)).tag(item.id) }
+                        }
+                    }
                 }
                 if let pack = instance?.modpack {
-                    LauncherPanel(title: "MODPACK") {
                     LabeledContent("Modpack") {
                         if let url = pack.url.flatMap(URL.init(string:)) {
                             Link(pack.title + (pack.number.map { " " + $0 } ?? ""), destination: url)
@@ -1268,14 +1259,12 @@ struct JavaInstanceSheet: View {
                     if let manual = pack.manual, !manual.isEmpty, let instance {
                         JavaManualFiles(files: manual, instance: instance)
                     }
-                    }
                 }
                 if instance != nil {
-                    LauncherPanel(title: "GAME SETTINGS") {
-                    LauncherMenu(title: "Graphics", value: ["winemetalgl": "WineMetalGL", "vulkan": "Vulkan (Experimental)", "apple": "Apple OpenGL 4.1"][renderer] ?? renderer) {
-                        LauncherMenuOption("WineMetalGL (OpenGL 4.6 on Metal)", selected: renderer == "winemetalgl") { renderer = "winemetalgl" }
-                        LauncherMenuOption("Vulkan (Experimental)", selected: renderer == "vulkan") { renderer = "vulkan" }.disabled(!vulkanPlays)
-                        LauncherMenuOption("Apple OpenGL 4.1", selected: renderer == "apple") { renderer = "apple" }
+                    Picker("Graphics", selection: $renderer) {
+                        Text("WineMetalGL (OpenGL 4.6 on Metal)").tag("winemetalgl")
+                        Text("Vulkan (MoltenVK on Metal) · Experimental").tag("vulkan").selectionDisabled(!vulkanPlays)
+                        Text("Apple OpenGL 4.1").tag("apple")
                     }
                     LauncherNote("WineMetalGL runs OpenGL 4.6 on Metal, so shader packs get their full features. Vulkan is Minecraft’s own newer renderer, on the MoltenVK in Blockintosh Wine; Mojang still calls it experimental, and mods that draw with OpenGL can fail on it. Apple OpenGL 4.1 is the Mac’s own; try it if a version or mod misbehaves.")
                     if java.status?.vulkan == false, let reason = java.status?.vulkanReason {
@@ -1286,7 +1275,8 @@ struct JavaInstanceSheet: View {
                     if let version = selectedVersion, !version.winemetalgl {
                         LauncherNote("Minecraft " + version.id + " uses LWJGL 2, so it plays with Apple’s OpenGL.")
                     }
-                    LauncherToggle(title: "Memory from Settings (" + String(format: "%.1f GB", Double(java.settings?.memory ?? 4096) / 1024) + ")", isOn: $defaultMemory)
+                    Toggle("Memory from Settings (" + String(format: "%.1f GB", Double(java.settings?.memory ?? 4096) / 1024) + ")",
+                           isOn: $defaultMemory)
                     if !defaultMemory {
                         LabeledContent("Memory") {
                             HStack {
@@ -1295,35 +1285,33 @@ struct JavaInstanceSheet: View {
                             }
                         }
                     }
-                    LauncherToggle(title: "Custom window size", isOn: $customSize)
+                    Toggle("Custom window size", isOn: $customSize)
                         .help("Off: the window size or full screen in Settings")
                     if customSize {
                         HStack {
-                            LauncherField(placeholder: "Width", text: $width).frame(width: 100)
+                            TextField("Width", text: $width).frame(width: 80)
                             Text("×")
-                            LauncherField(placeholder: "Height", text: $height).frame(width: 100)
+                            TextField("Height", text: $height).frame(width: 80)
                         }
                     }
-                    LauncherMenu(title: "Account", value: java.accounts.accounts.first { $0.id == account }?.name ?? "Selected Java account") {
-                        LauncherMenuOption("Selected Java account", selected: account == nil) { account = nil }
+                    Picker("Account", selection: $account) {
+                        Text("Selected Java account").tag(String?.none)
                         ForEach(java.accounts.accounts) { item in
-                            LauncherMenuOption(item.name + (item.local ? " (local)" : ""), selected: account == item.id) { account = item.id }
+                            Text(item.name + (item.local ? " (local)" : "")).tag(String?.some(item.id))
                         }
                     }
-                    Text("Java arguments").font(.system(size: 12, weight: .semibold))
-                    LauncherField(placeholder: "-XX:+UseG1GC …", text: $jvmArguments)
-                    }
+                    TextField("Java arguments", text: $jvmArguments, prompt: Text("-XX:+UseG1GC …"))
+                        .font(.system(size: 11, design: .monospaced))
                 }
-                }
-            }.frame(maxHeight: 540)
+            }.formStyle(.grouped)
             if let message { LauncherNote(message) }
             HStack {
                 if instance != nil, let folder = instance?.gameDirectory {
-                    Button("Open folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) }.buttonStyle(LauncherButtonStyle())
+                    Button("Open folder") { NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) }
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(LauncherButtonStyle()).keyboardShortcut(.cancelAction)
-                Button(saving ? "Saving…" : instance == nil ? "CREATE" : "SAVE") { Task { await save() } }.buttonStyle(MintButtonStyle())
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(instance == nil ? "Create" : "Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || game.isEmpty
                               || (loader != "vanilla" && (loaderVersion == nil || loadingLoaders)) || !addonsAvailable)
@@ -1335,10 +1323,11 @@ struct JavaInstanceSheet: View {
     private var chosenPins: [String: String] { pins.filter { addons.contains($0.key) } }
 
     private func addonPicker(_ title: String, _ addon: String, _ versions: [JavaAddonVersion], newest: String) -> some View {
-        LauncherMenu(title: title, value: versions.first { $0.id == pins[addon] }?.number ?? newest) {
-            LauncherMenuOption(newest, selected: pins[addon] == nil) { pins[addon] = nil }
+        Picker(title, selection: Binding(get: { pins[addon] ?? "" }, set: { pins[addon] = $0.isEmpty ? nil : $0 })) {
+            Text(newest).tag("")
             ForEach(versions) { version in
-                LauncherMenuOption(version.number + (version.type == nil || version.type == "release" ? "" : " (" + (version.type ?? "") + ")"), selected: pins[addon] == version.id) { pins[addon] = version.id }
+                Text(version.number + (version.type == nil || version.type == "release" ? "" : " (" + (version.type ?? "") + ")"))
+                    .tag(version.id)
             }
         }
     }
@@ -1463,52 +1452,50 @@ struct JavaModpackPane: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Picker("Source", selection: $source) {
+                    Text("Modrinth").tag("modrinth")
+                    Text("CurseForge").tag("curseforge")
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                TextField("Search modpacks", text: $query).textFieldStyle(.roundedBorder).onSubmit { reload() }
+            }
+            HStack(spacing: 10) {
+                Picker("Version", selection: $game) {
+                    Text("Any version").tag("")
+                    ForEach(java.versions.filter { $0.type == "release" }) { version in Text(version.id).tag(version.id) }
+                }.labelsHidden().fixedSize()
+                Picker("Loader", selection: $loader) {
+                    Text("Any loader").tag("")
+                    ForEach(JavaLoaders.all.dropFirst(), id: \.self) { item in Text(JavaLoaders.name(item)).tag(item) }
+                }.labelsHidden().fixedSize()
+                Spacer()
+                Button { importFile() } label: { Label("Import file…", systemImage: "square.and.arrow.down") }
+                    .help("A Modrinth .mrpack or a CurseForge modpack .zip").disabled(installing)
+            }
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(results) { hit in row(hit) }
+                    if results.isEmpty {
+                        Text(loading ? "Searching…" : (searchError ?? "No modpacks found."))
+                            .font(.system(size: 12)).foregroundStyle(LauncherTheme.muted).padding(.vertical, 40)
+                    }
+                }.padding(4)
+            }
+            .frame(height: 270)
+            .background(LauncherTheme.frame.opacity(0.35), in: RoundedRectangle(cornerRadius: LauncherLook.radius(10, 4)))
             if let selected {
-                Button { self.selected = nil } label: { Label("Back to modpacks", systemImage: "chevron.left") }
-                    .buttonStyle(LauncherButtonStyle()).disabled(installing)
-                ScrollView {
-                    JavaProjectOverview(project: selected.id, title: selected.title, summary: selected.description,
-                                        icon: selected.icon, author: selected.author, website: selected.url) { EmptyView() }
-                }.frame(height: 300)
-                LauncherField(placeholder: "Installation name", text: $name)
-                LauncherMenu(title: "Pack version", value: packVersions.first { $0.id == packVersion }.map { $0.number + details($0) } ?? "Loading versions…") {
-                    ForEach(packVersions) { version in
-                        LauncherMenuOption(version.number + details(version), selected: packVersion == version.id) { packVersion = version.id }
-                    }
-                }
-            } else {
-                HStack(spacing: 10) {
-                    HStack(spacing: 4) {
-                        LauncherChoice(title: "Modrinth", selected: source == "modrinth") { source = "modrinth" }
-                        LauncherChoice(title: "CurseForge", selected: source == "curseforge") { source = "curseforge" }
-                    }.frame(width: 200)
-                    LauncherField(placeholder: "Search modpacks", text: $query)
-                }
-                HStack(spacing: 10) {
-                    LauncherMenu(title: "", value: game.isEmpty ? "Any version" : game, compact: true) {
-                        LauncherMenuOption("Any version", selected: game.isEmpty) { game = "" }
-                        ForEach(java.versions.filter { $0.type == "release" }) { version in
-                            LauncherMenuOption(version.id, selected: game == version.id) { game = version.id }
+                Form {
+                    TextField("Name", text: $name)
+                    Picker("Pack version", selection: $packVersion) {
+                        if packVersions.isEmpty { Text("Newest release").tag("") }
+                        ForEach(packVersions) { version in
+                            Text(version.number + details(version)).tag(version.id)
                         }
                     }
-                    LauncherMenu(title: "", value: loader.isEmpty ? "Any loader" : JavaLoaders.name(loader), compact: true) {
-                        LauncherMenuOption("Any loader", selected: loader.isEmpty) { loader = "" }
-                        ForEach(JavaLoaders.all.dropFirst(), id: \.self) { item in
-                            LauncherMenuOption(JavaLoaders.name(item), selected: loader == item) { loader = item }
-                        }
+                    if let url = selected.url.flatMap(URL.init(string:)) {
+                        LabeledContent("Page") { Link(selected.title, destination: url) }
                     }
-                    Button { importFile() } label: { Label("Import file", systemImage: "square.and.arrow.down") }
-                        .buttonStyle(LauncherButtonStyle()).disabled(installing)
-                }
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(results) { hit in row(hit) }
-                        if results.isEmpty {
-                            Text(loading ? "Searching…" : (searchError ?? "No modpacks found."))
-                                .font(.system(size: 12)).foregroundStyle(LauncherTheme.muted).padding(.vertical, 40)
-                        }
-                    }
-                }.frame(height: 360)
+                }.formStyle(.grouped).frame(height: 150)
             }
             if installing {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1524,10 +1511,10 @@ struct JavaModpackPane: View {
             HStack {
                 Text(total > 0 ? String(total) + " modpacks" : "").font(.system(size: 10)).foregroundStyle(LauncherTheme.muted)
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(LauncherButtonStyle()).keyboardShortcut(.cancelAction).disabled(installing)
-                Button("INSTALL") { install() }.buttonStyle(MintButtonStyle())
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(installing)
+                Button("Install") { install() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected == nil || packVersion.isEmpty || installing || java.busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(selected == nil || installing || java.busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .task {

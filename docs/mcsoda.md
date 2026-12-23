@@ -38,6 +38,7 @@ git checkout --detach 2e65fdd4d801f6df18b96966db5cd93d4f6782b7
 ./1-fetch.sh
 git -C work/wine fetch --depth 1 origin 7fc704ef49c50e9702c9983a5250d5738697bb04
 git -C work/wine checkout --detach 7fc704ef49c50e9702c9983a5250d5738697bb04
+python3 /path/to/BedrockOnMacOS/scripts/enable-mcsoda-intel-pipe-fallback.py --source .
 ./2-patch.sh
 ./3-build.sh
 ./4-package.sh

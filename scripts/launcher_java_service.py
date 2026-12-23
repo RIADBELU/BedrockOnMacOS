@@ -111,10 +111,6 @@ def parser():
     addon_check.add_argument('--game', required=True)
     addon_check.add_argument('--loader', required=True)
     commands.add_parser('java-accounts')
-    detail = commands.add_parser('java-project-detail')
-    detail.add_argument('--project', required=True)
-    detail.add_argument('--instance')
-    detail.add_argument('--kind', choices=tuple(content.KINDS))
     found = commands.add_parser('java-content-search')
     found.add_argument('--instance', required=True)
     found.add_argument('--kind', required=True, choices=tuple(content.KINDS))
@@ -122,7 +118,7 @@ def parser():
     found.add_argument('--offset', type=int, default=0)
     found.add_argument('--sort', default='relevance', choices=content.SORTS)
     found.add_argument('--source', default='modrinth', choices=content.SOURCES)
-    for name in ('java-content-installed', 'java-content-identify', 'java-content-install', 'java-content-remove', 'java-content-toggle',
+    for name in ('java-content-installed', 'java-content-install', 'java-content-remove', 'java-content-toggle',
                  'java-shader-use'):
         parsed = commands.add_parser(name)
         parsed.add_argument('--instance', required=True)
@@ -255,13 +251,11 @@ def main(argv):
         return output(addons.available(meta.checked_version_id(args.game), args.loader))
     if command == 'java-accounts':
         return output(auth.listing())
-    if command == 'java-project-detail':
-        return output(content.project_detail(args.project, args.instance, args.kind))
     if command == 'java-content-search':
         return output(content.search(args.instance, args.kind, args.query, args.offset, args.sort,
                                      source=args.source))
-    if command in ('java-content-installed', 'java-content-identify'):
-        return output(content.installed(args.instance, args.kind, identify=command == 'java-content-identify'))
+    if command == 'java-content-installed':
+        return output(content.installed(args.instance, args.kind))
     if command == 'java-instance':
         return output(instance_info(args.instance))
     if command == 'java-modpack-search':

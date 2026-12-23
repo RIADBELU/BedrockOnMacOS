@@ -60,7 +60,6 @@ class ClassifyTests(unittest.TestCase):
             ROSETTA_MESSAGE: ('rosetta-missing', failure.INSTALL_ROSETTA),
             TRANSLOCATED_MESSAGE: ('app-location', None),
             launcher_auth.DEVICE_GROUP_FULL: ('device-group-full', failure.MANAGE_DEVICES),
-            launcher_auth.NOT_ENTITLED_DOWNLOAD: ('not-entitled', failure.STORE_SIGN_IN),
             'Another launcher operation is already running.': ('already-running', None),
             'Minecraft gameplay requires macOS 26.0 or later with the GPTK 4 renderer.': ('macos-too-old', failure.RUNTIME_SETTINGS),
             'Microsoft Store sign-in is still required for this profile.': ('store-sign-in', failure.STORE_SIGN_IN),

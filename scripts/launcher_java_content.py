@@ -23,7 +23,6 @@ import launcher_java_curseforge as curseforge
 import launcher_java_http as http
 import launcher_java_instances as instances
 import launcher_java_meta as meta
-import launcher_java_identity as identity
 
 API = addons.API
 KINDS = {
@@ -116,45 +115,27 @@ def _write_manifest(path, value):
     (path / MANIFEST).write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
 
 
-def _content_files(path, kind):
-    suffixes = _kind(kind)[2]
-    result = {}
-    for item in sorted(path.iterdir(), key=lambda p: p.name.lower()):
-        name = item.name
-        base = name[:-len('.disabled')] if name.endswith('.disabled') else name
-        if name.startswith('.') or item.is_symlink() or not (base.endswith(suffixes) or (kind != 'mod' and item.is_dir())):
-            continue
-        # If both enabled and disabled copies exist, show both rather than hiding a file.
-        result[base if base not in result else name] = item
-    return result
-
-
-def installed(identifier, kind, identify=False):
+def installed(identifier, kind):
     record = instances.read(identifier)
     path = folder(record, kind)
+    suffixes = _kind(kind)[2]
     known = _manifest(path)
     managed = addons._manifest(path).get('files', {}) if kind == 'mod' else {}
     active = shader_in_use(record) if kind == 'shader' else None
-    files = _content_files(path, kind)
-    tracked = {**managed, **known}
-    tracked = {key: tracked.get(key, tracked.get(key[:-len('.disabled')], {}) if key.endswith('.disabled') else {}) for key in files}
-    if identify:
-        identity.enrich(record, path, kind, files, tracked)
-    identities, pending, _ = identity.local(record, path, kind, files, tracked)
     entries = []
-    for base, item in files.items():
+    for item in sorted(path.iterdir(), key=lambda p: p.name.lower()):
         name = item.name
         disabled = name.endswith('.disabled')
-        entry = identities.get(base, {})
+        base = name[:-len('.disabled')] if disabled else name
+        if name.startswith('.') or not (base.endswith(suffixes) or (kind != 'mod' and item.is_dir())):
+            continue
+        entry = known.get(base) or {}
         entries.append({'file': name, 'title': entry.get('title') or Path(base).stem, 'project': entry.get('project'),
                         'version': entry.get('version'), 'icon': entry.get('icon'), 'dependency': entry.get('dependency', False),
-                        'aliases': entry.get('aliases') or [], 'summary': entry.get('summary'), 'url': entry.get('url'),
-                        'downloads': entry.get('downloads'), 'identitySource': entry.get('identitySource'),
-                        'managed': (name[:-len('.disabled')] if disabled else name) in managed, 'enabled': not disabled, 'active': kind == 'shader' and name == active,
+                        'managed': base in managed, 'enabled': not disabled, 'active': kind == 'shader' and name == active,
                         'size': item.stat().st_size if item.is_file() else None})
     return {'kind': kind, 'folder': str(path), 'entries': entries, 'loader': record['loader'],
-            'needsIdentification': bool(pending),
-            'addons': record.get('addons') or [], 'detectedAddons': addons.detected(instances.game_directory(identifier))}
+            'addons': record.get('addons') or []}
 
 
 def _newest(project, record, kind):
@@ -207,55 +188,6 @@ def _details(project):
     return {'title': str(value.get('title') or project)[:120], 'icon': icon if isinstance(icon, str) and http.allowed(icon) else None}
 
 
-def project_detail(project, identifier=None, kind=None):
-    """Read-only project overview, shared by content and modpack browsers."""
-    if not valid_project(project):
-        raise RuntimeError('Invalid project.')
-    if curseforge.PROJECT.match(project):
-        value = (curseforge._get('/project/' + curseforge.number(project)) or {}).get('data') or {}
-        description = ''
-        try:
-            raw = (curseforge._get('/project/' + curseforge.number(project) + '/description') or {}).get('data')
-            if isinstance(raw, dict):
-                raw = raw.get('description')
-            if isinstance(raw, str):
-                description = raw
-        except RuntimeError:
-            pass
-        gallery = value.get('screenshots') or []
-        body = description or value.get('summary') or ''
-        is_html = bool(description)
-        base_url = (value.get('links') or {}).get('websiteUrl') or 'https://www.curseforge.com/'
-        images = [item.get('url') for item in gallery if isinstance(item, dict)]
-    else:
-        value = http.fetch_json(API + '/project/' + project)
-        body = value.get('body') or value.get('description') or ''
-        is_html = False
-        base_url = 'https://modrinth.com/' + str(value.get('project_type') or 'mod') + '/' + str(value.get('slug') or project)
-        images = [item.get('url') for item in value.get('gallery') or [] if isinstance(item, dict)]
-    from launcher_java_description import render_description
-    body = str(body)[:100000]
-    result = {'body': body, 'bodyHTML': render_description(body, is_html=is_html, base_url=base_url), 'images': [url for url in images if isinstance(url, str) and http.allowed(url)][:12]}
-    if identifier and kind in KINDS:
-        record = instances.read(identifier)
-        try:
-            if curseforge.PROJECT.match(project):
-                loader = curseforge._search_loader(kind, record['loader'])
-                listed = curseforge._files(project, record['game'], loader)
-                result['versions'] = [{'name': str(item.get('displayName') or item.get('fileName') or ''),
-                                       'dependencies': sum(dep.get('relationType') == 3 for dep in item.get('dependencies') or [])}
-                                      for item in listed[:20]]
-            else:
-                query = urllib.parse.urlencode({'loaders': json.dumps(_loaders(kind, record)), 'game_versions': json.dumps([record['game']])})
-                listed = http.fetch_json(API + '/project/' + project + '/version?' + query)
-                result['versions'] = [{'name': str(item.get('version_number') or item.get('name') or ''),
-                                       'dependencies': sum(dep.get('dependency_type') == 'required' for dep in item.get('dependencies') or [])}
-                                      for item in (listed or [])[:20]]
-        except RuntimeError:
-            pass  # Details remain useful while the releases endpoint is unavailable.
-    return result
-
-
 def mod_id(path):
     """A mod jar's own ID (fabric.mod.json or quilt.mod.json), which is the same whichever site it came from."""
     try:
@@ -297,7 +229,7 @@ def install(identifier, kind, project, emit=None):
     record = instances.read(identifier)
     if kind == 'mod' and record['loader'] == 'vanilla':
         raise RuntimeError('Mods need a mod loader. Change this installation\'s mod loader first.')
-    if kind == 'shader' and 'iris' not in set((record.get('addons') or []) + addons.detected(instances.game_directory(identifier))):
+    if kind == 'shader' and 'iris' not in (record.get('addons') or []):
         raise RuntimeError('Shader packs need Iris. Turn on Iris for this installation first.')
     path = folder(record, kind)
     known = _manifest(path)

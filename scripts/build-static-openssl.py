@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'artifacts/openssl-static'
@@ -44,7 +43,8 @@ def ready(folder):
 
 def build(archive=None, architecture='arm64'):
     lock = pin()
-    minimum = json.loads((ROOT / 'release.json').read_text())['minimumMacOS']
+    release = json.loads((ROOT / 'release.json').read_text())
+    minimum = release['minimumMacOS']
     destination = prefix(architecture)
     record = destination / 'blockintosh-openssl.json'
     expected = {**lock, 'minimumMacOS': minimum, **({} if architecture == 'arm64' else {'architecture': architecture})}
@@ -55,8 +55,7 @@ def build(archive=None, architecture='arm64'):
         work = Path(work)
         if archive is None:
             archive = work / Path(lock['url']).name
-            with urllib.request.urlopen(lock['url'], timeout=300) as response, open(archive, 'wb') as handle:
-                shutil.copyfileobj(response, handle)
+            subprocess.run(['curl', '-fL', '--retry', '3', '--retry-delay', '2', lock['url'], '-o', str(archive)], check=True)
         if sha256(archive) != lock['sha256']:
             raise SystemExit('The OpenSSL archive does not match sources.lock.json (openssl_static).')
         with tarfile.open(archive) as source:
@@ -67,8 +66,19 @@ def build(archive=None, architecture='arm64'):
         flags = '-mmacosx-version-min=' + minimum
         subprocess.run(['perl', 'Configure', 'darwin64-' + architecture + '-cc', 'no-shared', 'no-tests', 'no-docs', 'no-apps',
                         '--prefix=' + str(staged), '--libdir=lib', flags], cwd=tree, env=env, check=True)
-        subprocess.run(['make', '-j', str(os.cpu_count() or 4)], cwd=tree, env=env, check=True)
-        subprocess.run(['make', 'install_sw'], cwd=tree, env=env, check=True)
+        # Build sequentially and stream output via Popen pipe to avoid GNU make pipe write errors in shell scripts
+        def run_make(*args):
+            proc = subprocess.Popen(args, cwd=tree, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in proc.stdout:
+                try:
+                    print(line, end='', flush=True)
+                except (BlockingIOError, OSError):
+                    pass
+            proc.wait()
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, list(args))
+        run_make('make')
+        run_make('make', 'install_sw')
         if not ready(staged):
             raise SystemExit('The OpenSSL build did not produce static libraries.')
         (staged / 'blockintosh-openssl.json').write_text(json.dumps(expected, indent=2) + '\n')

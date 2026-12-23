@@ -80,22 +80,6 @@ def fetch_json(url, timeout=30):
     raise Unreachable('Java Edition metadata could not be downloaded. Check your connection.') from last
 
 
-def post_json(url, payload, timeout=8):
-    if not allowed(url):
-        raise RuntimeError('Unexpected Java metadata host.')
-    request = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'),
-                                     headers={'User-Agent': USER_AGENT, 'Content-Type': 'application/json',
-                                              'Accept': 'application/json', 'Accept-Encoding': 'identity'}, method='POST')
-    try:
-        with _opener.open(request, timeout=timeout) as response:
-            raw = response.read(LIMIT_JSON + 1)
-        if len(raw) > LIMIT_JSON:
-            raise RuntimeError('Java Edition metadata is unexpectedly large.')
-        return json.loads(raw)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
-        raise RuntimeError('Java Edition identity lookup unavailable.') from error
-
-
 def file_digest(path, algorithm):
     digest = hashlib.new(algorithm)
     with open(path, 'rb') as handle:

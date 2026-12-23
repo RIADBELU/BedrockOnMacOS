@@ -78,7 +78,7 @@ struct JavaServerStatus {
 }
 
 /// Jump in, as Modrinth's: the servers and singleplayer worlds played most recently in any installation, newest first,
-/// each with Play to start its installation and go straight in. The new look shows it beside the news (JavaPlayPage).
+/// each with Play to start its installation and go straight in. It opens from the server button beside Play (JavaPlayPage).
 struct JavaJumpIn: View {
     @EnvironmentObject private var model: LauncherModel
     @ObservedObject private var java = JavaEditionModel.shared
@@ -99,44 +99,44 @@ struct JavaJumpIn: View {
         return Array(all.filter { $0.lastPlayed > 0 }.sorted { $0.lastPlayed > $1.lastPlayed }.prefix(limit))
     }
 
-    /// opens Direct Connect
+    /// closes the popover: after Play, or to open Direct Connect
+    var done: () -> Void = {}
     var directConnect: () -> Void = {}
 
     var body: some View {
-        panel
-            .task(id: java.running) {
-                // a game that stops has written its servers and worlds: read them again
-                guard let data = try? await java.data(["java-dashboard"]),
-                      let decoded = try? JSONDecoder().decode(JavaDashboard.self, from: data) else { return }
-                dashboard = decoded
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                LauncherAssetImage(.minecraftBlock).frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Jump in").font(.system(size: 18, weight: .bold)).tracking(-0.3).accessibilityAddTraits(.isHeader)
+                    LauncherNote("Recent servers and worlds from every installation, a click from going straight in.")
+                }
             }
-    }
-
-    /// beside the news: the recent servers and worlds, scrolling, with Direct Connect along the bottom
-    private var panel: some View {
-        DashboardFrame(padding: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("JUMP IN").font(.system(size: 9, weight: .heavy)).tracking(1.2)
-                    .foregroundStyle(LauncherTheme.muted).accessibilityAddTraits(.isHeader)
+            LauncherPanel(title: "RECENT") {
                 if entries.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "server.rack").font(.system(size: 22))
-                        Text(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here.")
-                            .font(.system(size: 11))
-                    }.foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    LauncherNote(dashboard == nil ? "Reading your installations…" : "Servers and worlds you play appear here.")
+                } else if entries.count <= 4 {
+                    list
                 } else {
-                    ScrollView { list }.scrollIndicators(.automatic)
+                    ScrollView { list }.scrollIndicators(.automatic).frame(height: 280)
                 }
-                // a footer, as the classic look's Jump in has its own
-                Button { directConnect() } label: {
-                    Text("DIRECT CONNECT").font(.system(size: 9, weight: .bold)).tracking(0.8)
-                        .foregroundStyle(LauncherTheme.muted).frame(maxWidth: .infinity).frame(height: 34)
-                        .background(LauncherTheme.surface, in: RoundedRectangle(cornerRadius: LauncherLook.radius(12, 4)))
-                        .contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain).disabled(java.instances.isEmpty || !canPlay)
+            }
+            LauncherDivider()
+            HStack(spacing: 12) {
+                Spacer()
+                Button("DIRECT CONNECT") { directConnect() }.buttonStyle(LauncherButtonStyle())
+                    .disabled(java.instances.isEmpty || !canPlay)
                     .help("Type a server's address and join it")
             }
+        }
+        .padding(22).frame(width: 540)
+        .background(LauncherTheme.surface)
+        .foregroundStyle(LauncherTheme.text).tint(LauncherTheme.mint)
+        .task(id: java.running) {
+            // a game that stops has written its servers and worlds: read them again
+            guard let data = try? await java.data(["java-dashboard"]),
+                  let decoded = try? JSONDecoder().decode(JavaDashboard.self, from: data) else { return }
+            dashboard = decoded
         }
     }
 
@@ -160,6 +160,7 @@ struct JavaJumpIn: View {
         case .server(let server): java.play(instance, server: server.address)
         case .world(let world): java.play(instance, world: world.folder)
         }
+        done()
     }
 
     /// one entry: icon, then its name (with the server's status), where and when it was played, and the server's message

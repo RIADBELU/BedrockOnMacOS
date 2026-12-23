@@ -140,5 +140,4 @@ says to move Blockintosh to Applications.
 Before a non-zero exit the service prints one line,
 `{"type": "failure", "class": ..., "message": ..., "action": ..., "detail": ...}`
 (`launcher_failure.py`). The launcher's alert shows the plain message for the class
-with one button for the action (FailureAdvice.swift) and Show Details for Activity. An
-account without Minecraft also gets Get Minecraft, which opens minecraft.net.
+with one button for the action (FailureAdvice.swift) and Show Details for Activity.

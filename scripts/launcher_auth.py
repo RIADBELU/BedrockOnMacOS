@@ -30,9 +30,15 @@ DEVICE_GROUP_MARKER = 'Device group is full'
 DEVICE_GROUP_FULL = ('Too many devices are linked to this Microsoft account, so Microsoft will not license the game '
                      'to this Mac. Remove a device you no longer use at https://account.microsoft.com/devices/content, '
                      'then try again.')
+NOT_ENTITLED_MARKER = 'not entitled to this content'
+# The same refusal for a download, where there is no Play to press again
+NOT_ENTITLED_DOWNLOAD = ('This Microsoft account doesn’t own Minecraft for Windows, so it can’t be downloaded.\n\n'
+                         'If you bought it with a different account, sign in again with that one. Otherwise, buy '
+                         'Minecraft: Java & Bedrock Edition for PC at minecraft.net, then try again. Minecraft bought '
+                         'for a phone, tablet or console doesn’t include the Windows version.')
 STORE_FAILURES = (
     (DEVICE_GROUP_MARKER, DEVICE_GROUP_FULL),
-    ('not entitled to this content', 'Microsoft found no Minecraft for Windows license this account can use here. '
+    (NOT_ENTITLED_MARKER, 'Microsoft found no Minecraft for Windows license this account can use here. '
      'Check that this account owns Minecraft for Windows, then press Play again.'),
 )
 # Anything shaped like a token, ticket or key never reaches a log.

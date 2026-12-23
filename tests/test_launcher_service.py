@@ -205,6 +205,20 @@ class LauncherTests(unittest.TestCase):
                 service.download_build('release', 'latest', {})
         verify.assert_not_called()
 
+    def test_an_account_without_minecraft_is_told_so_even_when_xodus_exits_zero(self):
+        def download(command, *, on_line, **kwargs):
+            on_line('not entitled to this content: Users do not possess any satisfying entitlements for the content '
+                    'id in question.\n')
+            return 0
+        for side_by_side in (False, True):
+            with self.subTest(side_by_side=side_by_side), patch.object(service, 'ARTIFACTS', self.path.parent), \
+                    patch.object(service, 'run_streamed', side_effect=download), \
+                    patch.object(service, 'game_record') as verify, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'doesn’t own Minecraft for Windows'):
+                    service.download_build('preview', 'latest', {}, side_by_side=side_by_side)
+                verify.assert_not_called()
+
     def test_zero_exit_after_disk_space_failure_does_not_reach_verification(self):
         def download(command, *, on_line, **kwargs):
             on_line('not enough free disk space on /test: need 100 bytes, have 0 bytes\n')
